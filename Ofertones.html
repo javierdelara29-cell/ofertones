@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Ofertones: radar de precios</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#030704">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23030704'/%3E%3Cpath d='M6 9l7 7-7 7' fill='none' stroke='%233dff88' stroke-width='4'/%3E%3Cpath d='M16 24h10' stroke='%233dff88' stroke-width='4'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400..800&family=VT323&display=swap">
+<link rel="stylesheet" href="web/estilo.css">
+</head>
+<body>
+
+<header class="cabecera">
+  <canvas id="lluvia" aria-hidden="true"></canvas>
+  <div class="ancho">
+    <div class="tope">
+      <h1 id="logo" class="logo" aria-label="Ofertones"></h1>
+      <p id="estado" class="estado" role="status">conectando con los datos…</p>
+    </div>
+    <p id="resumen" class="resumen"></p>
+    <div class="paneles">
+      <section id="objetivo" class="panel objetivo" aria-label="La mejor oferta ahora mismo"></section>
+      <section id="senal" class="panel senal" aria-label="Histórico de la mejor oferta"></section>
+      <section id="registro" class="panel registro" aria-label="Últimas bajadas de precio"></section>
+    </div>
+  </div>
+</header>
+
+<main id="lista" class="ancho">
+  <form id="filtros" class="filtros" role="search" aria-label="Filtrar ofertas">
+    <label class="orden" for="f-texto"><span class="indicador" aria-hidden="true">ofertones:~$</span>
+      <input id="f-texto" type="search" aria-label="Buscar productos o escribir opciones" placeholder="ryzen 7 --max=400" autocomplete="off" spellcheck="false"></label>
+    <p class="ayuda">Escribe lo que buscas o pulsa una opción:
+      <button type="button" data-op="--min ">--min</button>
+      <button type="button" data-op="--nota=4,5 ">--nota=4,5</button>
+      <button type="button" data-op="--max=200 ">--max=200</button>
+      <button type="button" data-op="--tienda=steam ">--tienda=steam</button>
+      <button type="button" data-op="--limpiar ">--limpiar</button>
+      <span class="tecla">La tecla <kbd>/</kbd> te trae aquí.</span></p>
+    <div class="fila">
+      <label>Tienda<select id="f-tienda"></select></label>
+      <label>Valoración<select id="f-nota">
+        <option value="0">Cualquiera</option><option value="3.5">3,5 o más</option><option value="4">4 o más</option><option value="4.5">4,5 o más</option></select></label>
+      <label>Precio máximo<input id="f-max" type="number" min="0" step="10" inputmode="numeric" placeholder="sin límite"></label>
+      <label>Ordenar por<select id="f-orden">
+        <option value="mejor">Mejor oferta</option>
+        <option value="valorados">Mejor valorados</option>
+        <option value="ahorro">Más por debajo de lo habitual</option>
+        <option value="tienda">Mayor descuento de la tienda</option>
+        <option value="barato">Precio: de menor a mayor</option>
+        <option value="caro">Precio: de mayor a menor</option>
+        <option value="nuevo">Cambio de precio más reciente</option></select></label>
+      <label class="casilla"><input id="f-min" type="checkbox"><span>Solo en su mínimo histórico</span></label>
+    </div>
+    <div id="f-cats" class="cats" role="group" aria-label="Categoría"></div>
+  </form>
+
+  <p id="cuenta" class="cuenta" aria-live="polite"></p>
+  <div id="rejilla" class="rejilla"></div>
+  <button id="mas" class="boton mas" type="button" hidden>ver más</button>
+</main>
+
+<footer class="pie">
+  <div class="ancho">
+    <h2>De dónde salen los datos</h2>
+    <ul id="tiendas" class="tiendas"></ul>
+    <p><b>Precios.</b> El mínimo y el máximo son los más extremos que se han podido registrar: lo que esta herramienta anota en cada pasada, más las copias antiguas de cada ficha que guarda Wayback Machine. Pudo haber un precio aún más bajo un día en que nadie miró.</p>
+    <p><b>Valoraciones.</b> Son la media de quienes lo han comprado. Las de MediaMarkt salen de su web; las de Alternate, de su tienda alemana, que reúne muchas más; las de los juegos, de las reseñas en español de Steam o, si la ficha pide la edad, de Metacritic. Chollometro no puntúa el producto, sino el chollo, en grados.</p>
+    <p id="pendientes"></p>
+  </div>
+</footer>
+
+<dialog id="ficha" class="ficha" aria-labelledby="ficha-nombre"></dialog>
+<div id="aviso" class="aviso" role="status" hidden></div>
+
+<script src="web/app.js"></script>
+</body>
+</html>

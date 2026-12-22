@@ -1,0 +1,5 @@
+# Precios e historico: los genera cada PC y cambian cada hora
+datos/
+
+# Ajustes locales de herramientas
+.claude/

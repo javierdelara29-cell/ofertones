@@ -1,0 +1,57 @@
+{
+  "minutosEntrePasadas": 60,
+  "pausaEntrePeticionesMs": 1200,
+  "horasVisible": 48,
+  "valoracionesAlternate": [
+    "https://www.alternate.de/Grafikkarten",
+    "https://www.alternate.de/Grafikkarten?page=2",
+    "https://www.alternate.de/CPUs",
+    "https://www.alternate.de/Arbeitsspeicher",
+    "https://www.alternate.de/SSD",
+    "https://www.alternate.de/Festplatten",
+    "https://www.alternate.de/Mainboards",
+    "https://www.alternate.de/Monitore",
+    "https://www.alternate.de/Netzteile",
+    "https://www.alternate.de/PC-Geh%C3%A4use",
+    "https://www.alternate.de/CPU-K%C3%BChler",
+    "https://www.alternate.de/Wasserk%C3%BChlungen",
+    "https://www.alternate.de/Eingabeger%C3%A4te",
+    "https://www.alternate.de/Smartphone/Alle-Smartphones"
+  ],
+  "fuentes": [
+    { "tienda": "MediaMarkt", "categoria": "Móviles",       "paginas": 3, "url": "https://www.mediamarkt.es/es/category/smartphones-263.html?page={p}" },
+    { "tienda": "MediaMarkt", "categoria": "Portátiles",    "paginas": 3, "url": "https://www.mediamarkt.es/es/category/port%C3%A1tiles-153.html?page={p}" },
+    { "tienda": "MediaMarkt", "categoria": "Portátiles",    "paginas": 2, "url": "https://www.mediamarkt.es/es/category/port%C3%A1tiles-gaming-158.html?page={p}" },
+    { "tienda": "MediaMarkt", "categoria": "Tablets",       "paginas": 3, "url": "https://www.mediamarkt.es/es/category/tablets-169.html?page={p}" },
+    { "tienda": "MediaMarkt", "categoria": "Televisores",   "paginas": 3, "url": "https://www.mediamarkt.es/es/category/televisores-399.html?page={p}" },
+    { "tienda": "MediaMarkt", "categoria": "Televisores",   "paginas": 2, "url": "https://www.mediamarkt.es/es/category/tv-oled-3991.html?page={p}" },
+    { "tienda": "MediaMarkt", "categoria": "Monitores",     "paginas": 3, "url": "https://www.mediamarkt.es/es/category/monitores-179.html?page={p}" },
+    { "tienda": "MediaMarkt", "categoria": "Audio",         "paginas": 3, "url": "https://www.mediamarkt.es/es/category/auriculares-498.html?page={p}" },
+    { "tienda": "MediaMarkt", "categoria": "Audio",         "paginas": 2, "url": "https://www.mediamarkt.es/es/category/altavoces-461.html?page={p}" },
+    { "tienda": "MediaMarkt", "categoria": "Audio",         "paginas": 2, "url": "https://www.mediamarkt.es/es/category/barras-de-sonido-490.html?page={p}" },
+    { "tienda": "MediaMarkt", "categoria": "Relojes",       "paginas": 3, "url": "https://www.mediamarkt.es/es/category/smartwatches-265.html?page={p}" },
+    { "tienda": "MediaMarkt", "categoria": "Consolas",      "paginas": 2, "url": "https://www.mediamarkt.es/es/category/consolas-port%C3%A1tiles-848.html?page={p}" },
+    { "tienda": "MediaMarkt", "categoria": "Periféricos",   "paginas": 1, "url": "https://www.mediamarkt.es/es/category/teclados-gaming-114.html?page={p}" },
+    { "tienda": "MediaMarkt", "categoria": "Periféricos",   "paginas": 1, "url": "https://www.mediamarkt.es/es/category/ratones-gaming-136.html?page={p}" },
+
+
+    { "tienda": "Alternate", "categoria": "Gráficas",       "paginas": 2, "url": "https://www.alternate.es/Tarjetas-gr%C3%A1ficas?page={p}" },
+    { "tienda": "Alternate", "categoria": "Procesadores",   "paginas": 1, "url": "https://www.alternate.es/Procesadores?page={p}" },
+    { "tienda": "Alternate", "categoria": "Memoria RAM",    "paginas": 1, "url": "https://www.alternate.es/Memoria-RAM?page={p}" },
+    { "tienda": "Alternate", "categoria": "Almacenamiento", "paginas": 1, "url": "https://www.alternate.es/SSD?page={p}" },
+    { "tienda": "Alternate", "categoria": "Placas base",    "paginas": 1, "url": "https://www.alternate.es/Placas-base?page={p}" },
+    { "tienda": "Alternate", "categoria": "Monitores",      "paginas": 1, "url": "https://www.alternate.es/Monitores?page={p}" },
+    { "tienda": "Alternate", "categoria": "Almacenamiento", "paginas": 1, "url": "https://www.alternate.es/Discos-duros?page={p}" },
+    { "tienda": "Alternate", "categoria": "PC por piezas",  "paginas": 1, "url": "https://www.alternate.es/Fuentes-de-alimentaci%C3%B3n?page={p}" },
+    { "tienda": "Alternate", "categoria": "PC por piezas",  "paginas": 1, "url": "https://www.alternate.es/Cajas-de-PC?page={p}" },
+    { "tienda": "Alternate", "categoria": "PC por piezas",  "paginas": 1, "url": "https://www.alternate.es/Disipadores-de-CPU?page={p}" },
+    { "tienda": "Alternate", "categoria": "PC por piezas",  "paginas": 1, "url": "https://www.alternate.es/Refrigeraci%C3%B3n-l%C3%ADquida?page={p}" },
+    { "tienda": "Alternate", "categoria": "Periféricos",    "paginas": 1, "url": "https://www.alternate.es/Dispositivos-de-entrada?page={p}" },
+    { "tienda": "Alternate", "categoria": "Móviles",        "paginas": 1, "url": "https://www.alternate.es/Smartphones/Todos-los-smartphones?page={p}" },
+
+    { "tienda": "Steam",       "categoria": "Juegos", "paginas": 1, "url": "https://store.steampowered.com/api/featuredcategories?cc=es&l=spanish" },
+    { "tienda": "Chollometro", "categoria": "Otros",  "paginas": 1, "url": "https://www.chollometro.com/rss/hot" },
+    { "tienda": "Chollometro", "categoria": "Otros",  "paginas": 1, "url": "https://www.chollometro.com/rss" },
+    { "tienda": "Amazon",      "categoria": "Otros",  "paginas": 1, "url": "https://es.camelcamelcamel.com/top_drops/feed" }
+  ]
+}
