@@ -51,7 +51,7 @@ a { color: inherit; }
 .paneles .panel:empty { min-height: 210px; }
 .objetivo .foto { height: 190px; margin-bottom: 18px; }
 .objetivo .nombre { margin: 0 0 8px; font-size: 16px; font-weight: 600; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.objetivo .tirada { display: flex; flex-wrap: wrap; align-items: center; gap: 0 20px; margin: 10px 0 18px; }
+.objetivo .tirada { display: flex; flex-wrap: wrap; align-items: center; gap: 26px 20px; margin: 10px 0 18px; }
 .objetivo .precio { font-size: clamp(84px, 9vw, 128px); color: var(--verde); text-shadow: 0 0 22px rgb(61 255 136 / .5); }
 .objetivo .contra { margin: 0; font-size: 14px; line-height: 1.55; color: var(--texto-2); }
 .objetivo .contra b { color: var(--texto); }
