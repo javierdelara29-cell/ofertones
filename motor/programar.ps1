@@ -18,5 +18,5 @@ $cada = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(2) -RepetitionI
 $ajustes = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
     -RunOnlyIfNetworkAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 55)
 Register-ScheduledTask -TaskName $nombre -Action $accion -Trigger $cada -Settings $ajustes -Force `
-    -Description 'Recoge precios de tecnologia para Ofertones.html' | Out-Null
+    -Description 'Recoge precios de tecnologia y fitness para Ofertones.html y OfertonesFit.html' | Out-Null
 Write-Output "Tarea creada: una pasada cada $($cfg.minutosEntrePasadas) minutos con la sesion iniciada."

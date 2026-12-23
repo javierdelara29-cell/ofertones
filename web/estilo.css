@@ -34,10 +34,18 @@ a { color: inherit; }
 #lluvia { position: absolute; inset: 0; width: 100%; height: 100%; opacity: .42; }
 .cabecera .ancho { position: relative; }
 .tope { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 28px; }
-.logo { margin: 0; width: min(560px, 100%); line-height: 0; }
+.logo { margin: 0; line-height: 0; }
+.marca { width: min(560px, 100%); }
 .logo svg { width: 100%; height: auto; }
 .logo .luz { fill: var(--verde); }
 .logo .sombra { fill: #12572f; }
+.secciones { display: flex; gap: 8px; margin: 14px 0 0; }
+.secciones a { display: inline-flex; align-items: center; min-height: 34px; padding: 0 12px; background: var(--fondo); border: 1px solid var(--raya); font-size: 14px; text-decoration: none; }
+.secciones a:hover { border-color: var(--verde); }
+/* La pestana de fitness ya va vestida como la pagina a la que lleva */
+.secciones a:not([aria-current]) { background: #ffc700; border-color: #ffc700; color: #14171c; font: 700 15px/1 Barlow, "Segoe UI", system-ui, sans-serif; }
+.secciones a:not([aria-current]):hover { background: #ffda55; }
+.secciones a[aria-current] { background: var(--verde); border-color: var(--verde); color: var(--fondo); font-weight: 700; }
 .estado { margin: 0; padding: 3px 10px; background: var(--fondo); border: 1px solid var(--raya); color: var(--texto-2); font-size: 14px; }
 .estado.viejo { color: var(--ambar); border-color: var(--ambar); }
 .resumen { margin: 16px 0 30px; width: fit-content; max-width: 100%; padding: 0 10px 0 0; background: var(--fondo); font: 400 clamp(25px, 3vw, 36px)/1.1 var(--crt); color: var(--texto); }
@@ -139,6 +147,23 @@ kbd { font: inherit; padding: 1px 7px; border: 1px solid var(--raya); color: var
 .importe { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; margin-top: auto; padding-top: 16px; }
 .importe .precio { font-size: 58px; }
 .minimo .importe .precio { color: var(--verde); text-shadow: 0 0 14px rgb(61 255 136 / .45); }
+.barras { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.barras button, .barras .medio { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px 16px; width: 100%; padding: 7px 0; background: none; border: 0; font: inherit; font-size: 14px; color: var(--texto-2); text-align: left; }
+.barras button { cursor: pointer; }
+.barras button:hover .que { color: var(--texto); text-decoration: underline; }
+.barras .que { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.barras b { color: var(--texto); }
+.barras i { grid-column: 1 / -1; height: 6px; background: var(--raya); }
+.barras .este .que { color: var(--texto); font-weight: 700; }
+.barras .este i { background: var(--verde); }
+.barras .medio i { background: repeating-linear-gradient(90deg, var(--apagado) 0 6px, transparent 6px 10px); }
+.frente { padding: 20px 16px 12px; margin: 0 0 24px; }
+.kilo { margin: 8px 0 0; font-size: 13px; color: var(--texto-2); }
+.kilo + .kilo { margin-top: 2px; }
+.kilo b { font-size: 15px; color: var(--texto); }
+.kilo.nada { color: var(--apagado); }
+.chollo .kilo:first-of-type b, .chollo .sello { color: var(--ambar); }
+.chollo .sello { font-weight: 700; }
 .tachado { font-size: 13px; line-height: 1.4; color: var(--texto-2); }
 .tachado b { color: var(--texto); }
 

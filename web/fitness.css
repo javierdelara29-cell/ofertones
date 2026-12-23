@@ -1,0 +1,188 @@
+/* Tema de la seccion fitness: sala de pesas. Se carga encima de estilo.css, que pone la estructura.
+   Colores de los discos olimpicos: amarillo (15 kg), azul (20 kg) y rojo (25 kg). Las fichas imitan una etiqueta nutricional. */
+:root {
+  color-scheme: light;
+  --fondo: #eef0f3;
+  --panel: #fff;
+  --panel-2: #f3f4f6;
+  --raya: #cfd4db;
+  --verde: #14171c;      /* aqui el color principal es la tinta */
+  --texto: #14171c;
+  --texto-2: #4b535e;
+  --apagado: #69717d;
+  --ambar: #0b4fc4;
+  --rojo: #c8102e;
+  --disco: #ffc700;
+  --mono: Barlow, "Segoe UI", system-ui, sans-serif;
+  --crt: Anton, Impact, "Arial Narrow Bold", sans-serif;
+}
+body { font-size: 16px; }
+body::after { content: none; }
+::selection { background: var(--disco); color: var(--texto); }
+
+/* ---------- cabecera ---------- */
+.cabecera { background: var(--disco); border-bottom: 0; padding-block: clamp(18px, 4.2vw, 56px) 44px; }
+.tope { flex-direction: column; align-items: flex-start; gap: 16px; }
+.marca, .tope { width: 100%; }
+.logo { font: 400 clamp(56px, 9.2vw, 124px)/.95 var(--crt); letter-spacing: -.005em; text-transform: uppercase; }
+.logo b { display: inline-block; font-weight: 400; padding: 0 .12em; background: var(--texto); color: var(--disco); }
+.secciones { margin-top: 20px; }
+.secciones a { min-height: 40px; padding: 0 16px; border: 2px solid var(--texto); font-size: 16px; font-weight: 600; }
+.secciones a::first-letter { text-transform: uppercase; }
+.secciones a[aria-current] { background: var(--panel); border-color: var(--texto); color: var(--texto); }
+/* La otra pestana ya va vestida como la pagina a la que lleva */
+.secciones a:not([aria-current]) { background: #030704; border-color: #030704; color: #3dff88; font: 500 14px/1 "JetBrains Mono", "Cascadia Mono", Consolas, monospace; }
+.secciones a:not([aria-current]):hover { background: #0c1a11; }
+.estado { order: 2; padding: 0; border: 0; background: none; color: var(--texto); font-size: 15px; font-weight: 500; }
+.estado::first-letter { text-transform: uppercase; }
+.estado.viejo { color: #8c0b20; font-weight: 700; }
+.resumen { margin: 22px 0 30px; padding: 0; background: none; font: 600 clamp(20px, 2.1vw, 27px)/1.25 var(--mono); }
+.resumen b { font-weight: 700; color: inherit; box-shadow: inset 0 -.38em #fff; }
+
+/* La barra sale del bloque FIT y se va por el borde derecho */
+.portada { display: flex; align-items: center; margin-right: calc(-1 * max(3vw, 16px)); }
+.logo { flex: none; }
+.haltera { flex: 1; height: clamp(96px, 15.6vw, 212px); margin-block: clamp(-46px, -3.4vw, -20px); }
+.haltera text { font: 400 24px var(--crt); fill: #fff; text-anchor: middle; }
+
+/* ---------- paneles ---------- */
+.panel, .oferta { border: 2px solid var(--texto); border-radius: 6px; }
+.panel .tit, .ficha .tit { position: static; max-width: none; padding: 0; margin: 0 0 14px; background: none; color: var(--texto); font: 400 22px/1.15 var(--crt); letter-spacing: .01em; white-space: normal; }
+.tit::first-letter { text-transform: uppercase; }
+.paneles { gap: 18px; }
+.objetivo, .senal, .registro { padding: 20px; }
+.objetivo .foto { height: 230px; }
+.objetivo .nombre { font-size: 20px; line-height: 1.3; }
+.objetivo .tirada { gap: 12px 24px; margin: 14px 0 20px; padding-top: 14px; border-top: 8px solid var(--texto); }
+.objetivo .precio { color: var(--texto); text-shadow: none; font-size: clamp(76px, 8vw, 112px); }
+.objetivo .contra { font-size: 16px; line-height: 1.4; }
+.precio { line-height: 1; letter-spacing: 0; }
+.precio i { margin-left: 0; font-size: .58em; }
+.boton { display: inline-block; min-height: 46px; padding: 0 20px; line-height: 42px; border: 2px solid var(--texto); border-radius: 4px; color: var(--texto); font-weight: 700; text-align: center; }
+.boton::first-letter { text-transform: uppercase; }
+.boton::before, .boton::after { content: none; }
+.boton.lleno { background: var(--disco); color: var(--texto); }
+.boton:hover, .boton.lleno:hover { background: var(--texto); border-color: var(--texto); color: #fff; }
+
+.registro button { padding: 8px 0; border-top: 1px solid var(--raya); font-size: 15px; font-variant-numeric: tabular-nums; }
+.registro .baja { color: var(--ambar); }
+.registro p { margin: 0; }
+
+/* ---------- fotos al natural ---------- */
+.foto, .foto.color, .oferta:hover .foto, .objetivo:hover .foto, .oferta:focus-within .foto { background: #fff; }
+.foto { height: 190px; }
+.foto img, .foto.arte img { filter: none; }
+.foto::after { content: none; }
+.foto.sin, .oferta:hover .foto.sin, .oferta:focus-within .foto.sin { background: var(--panel-2); color: var(--apagado); font-size: 26px; line-height: 1.15; }
+
+.nota { font-size: 15px; }
+.estrellas { background-image: linear-gradient(90deg, #e39b00 var(--lleno), #d5d9df var(--lleno)); }
+
+/* ---------- filtros ---------- */
+.orden { height: 62px; border: 2px solid var(--texto); border-radius: 6px; font-size: 19px; }
+.orden:focus-within { box-shadow: 0 0 0 4px var(--disco); }
+.indicador { display: grid; }
+.orden input { caret-shape: auto; }
+.orden input::-webkit-search-cancel-button { filter: none; }
+.ayuda { gap: 8px; margin: 14px 0 24px; font-size: 15px; }
+.ayuda button { min-height: 36px; padding: 0 14px; border-radius: 18px; background: #dfe3e8; color: var(--texto); font-weight: 600; }
+.ayuda button:hover { background: var(--texto); color: #fff; }
+kbd { border-radius: 3px; background: #fff; }
+.fila label { font-size: 15px; font-weight: 500; }
+.fila select, .fila input[type=number] { height: 46px; border-color: var(--apagado); border-radius: 4px; font-weight: 400; }
+.cats button { min-height: 40px; padding: 0 14px; border-color: var(--apagado); border-radius: 4px; background: var(--panel); font-size: 15px; font-weight: 500; }
+.cats button[aria-pressed=true] { background: var(--disco); border-color: var(--texto); box-shadow: inset 0 0 0 1px var(--texto); color: var(--texto); }
+.cuenta { font-weight: 600; }
+.cuenta::before { content: none; }
+
+/* ---------- tarjetas ---------- */
+.rejilla { gap: 18px; }
+.oferta { padding: 14px; border: 1px solid var(--raya); overflow: hidden; }
+.oferta:hover { border-color: var(--texto); }
+.oferta .tit { position: static; max-width: 55%; min-height: 26px; padding: 0; margin: 0 0 8px; background: none; color: var(--texto-2); font-size: 15px; font-weight: 600; line-height: 26px; }
+.sello { top: 14px; right: 14px; padding: 0 9px; border-radius: 3px; background: var(--panel-2); font-size: 14px; font-weight: 600; line-height: 26px; }
+.sello::first-letter { text-transform: uppercase; }
+.minimo { border: 2px solid var(--texto); }
+.oferta.minimo { padding: 13px; }
+.minimo .sello { background: var(--disco); color: var(--texto); }
+.cerca .sello, .chollo .sello { background: var(--ambar); color: #fff; }
+.oferta h2 { margin: 12px 0 4px; font-size: 16px; font-weight: 600; line-height: 1.35; }
+.oferta .importe { gap: 4px 14px; padding-top: 10px; margin-top: auto; }
+.oferta .importe::before { content: ""; flex: 0 0 100%; height: 5px; margin-bottom: 4px; background: var(--texto); }
+.importe .precio { font-size: 50px; }
+.minimo .importe .precio { color: var(--texto); text-shadow: none; }
+.tachado { font-size: 14px; }
+.kilo { margin-top: 8px; padding-top: 7px; border-top: 1px solid var(--raya); font-size: 14px; }
+.kilo + .kilo { margin-top: 7px; }
+.kilo b { margin-right: 4px; font-size: 17px; font-weight: 700; }
+.chollo .kilo:first-of-type b { color: var(--ambar); }
+
+/* El recorrido del precio es una barra con su disco */
+.recorrido { margin-top: 8px; padding-top: 9px; border-top: 1px solid var(--raya); font-size: 14px; }
+.pista { height: 5px; margin: 13px 0 15px; border-radius: 3px; background: #a9b0ba; }
+.pista i { top: -11px; bottom: -11px; width: 10px; margin-left: -5px; border-radius: 3px; background: var(--texto); }
+.minimo .pista i { background: var(--disco); box-shadow: 0 0 0 2px var(--texto); }
+
+/* ---------- comparacion por kilo ---------- */
+.barras { gap: 2px; }
+.barras button, .barras .medio { padding: 8px 0; font-size: 15px; font-variant-numeric: tabular-nums; }
+.barras i { height: 10px; border-radius: 0 4px 4px 0; background: #c3c9d2; }
+.barras .este i { background: var(--ambar); }
+.barras .medio i { height: 4px; border-radius: 0; background: repeating-linear-gradient(90deg, var(--apagado) 0 6px, transparent 6px 10px); }
+
+/* ---------- grafico ---------- */
+.grafico .eje { stroke: #e2e5ea; }
+.grafico .bano { fill: var(--ambar); opacity: .1; }
+.grafico .linea { stroke: var(--ambar); }
+.grafico .copia { fill: var(--ambar); }
+.globo { border-radius: 4px; background: var(--texto); color: #fff; font-size: 14px; }
+
+/* ---------- ficha: la etiqueta nutricional del precio ---------- */
+.ficha { border: 3px solid var(--texto); border-radius: 6px; box-shadow: 0 24px 70px rgb(20 23 28 / .35); }
+.ficha::backdrop { background: rgb(20 23 28 / .6); }
+.barra-v { background: var(--disco); color: var(--texto); font-size: 16px; }
+.cerrar { color: var(--texto); }
+.cerrar::first-letter { text-transform: uppercase; }
+.cerrar:hover { background: var(--texto); color: #fff; }
+.cab .foto { height: 180px; padding: 0; }
+.cab h2 { font-size: 24px; line-height: 1.25; font-weight: 700; }
+.cab .importe .precio { font-size: 76px; }
+.juicio, .minimo .juicio { margin: 22px 0 0; padding: 16px 0; border-top: 10px solid var(--texto); background: none; color: var(--texto); font-size: 18px; font-weight: 600; line-height: 1.45; }
+.caro .juicio { color: var(--rojo); }
+.juicio::before { content: none; }
+.dos { gap: 0 32px; margin: 0 0 22px; padding: 16px 0 18px; border-block: 5px solid var(--texto); }
+.ficha .panel, .dos .panel { padding: 0; border: 0; border-radius: 0; }
+.cifras dt { font-size: 15px; font-weight: 600; }
+.cifras dd small, .grande small { font-size: 14px; }
+.grande > b { line-height: 1; color: var(--texto); }
+.valor p { font-size: 15px; }
+.ficha .frente { margin: 28px 0 26px; }
+.leyenda { font-size: 14px; }
+.ficha summary { font-weight: 600; }
+.ficha table { font-size: 15px; font-variant-numeric: tabular-nums; }
+
+/* ---------- pie ---------- */
+.pie { border-top: 8px solid var(--texto); font-size: 15px; }
+.pie p { max-width: 90ch; }
+.tiendas b::before { content: none; }
+.vacio h2 { color: var(--texto); }
+.aviso { border-radius: 4px; }
+
+@media (max-width: 760px) {
+  .cabecera { padding-block: 18px 30px; }
+  .portada { display: block; margin-left: calc(-1 * max(3vw, 16px)); }
+  .logo { margin-left: max(3vw, 16px); }
+  .haltera { display: block; width: 100%; height: 124px; margin: 14px 0 0; }
+  .resumen { margin: 16px 0 22px; }
+  .orden { height: 56px; }
+  .dos { row-gap: 20px; }
+  .cifras dd { font-size: 27px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pista i { transition-timing-function: ease-out; }
+  .haltera g { animation: cargar .55s cubic-bezier(.2, .8, .2, 1) both; }
+  .haltera g:nth-of-type(2) { animation-delay: .12s; }
+  .haltera g:nth-of-type(3) { animation-delay: .24s; }
+  .haltera g:nth-of-type(4) { animation-delay: .36s; }
+}
+@keyframes cargar { from { transform: translateX(420px); } }

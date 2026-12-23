@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Ofertones Fit: radar de proteína y suplementos</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#ffc700">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%23ffc700'/%3E%3Cpath d='M3 16h26M8 9v14M24 9v14M12 6v20M20 6v20' stroke='%2314171c' stroke-width='3'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anton&family=Barlow:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap">
+<link rel="stylesheet" href="web/estilo.css">
+<link rel="stylesheet" href="web/fitness.css">
+</head>
+<body data-datos="datos/fitness/ofertas.js" data-memoria="ofertones-fit" data-kilo>
+
+<header class="cabecera">
+  <div class="ancho">
+    <div class="tope">
+      <div class="marca">
+        <div class="portada"><h1 class="logo">Ofertones <b>Fit</b></h1>
+        <svg class="haltera" viewBox="-740 0 1400 260" preserveAspectRatio="xMaxYMid slice" aria-hidden="true">
+          <path d="M-740 124h1070v12H-740z" fill="#14171c"/><path d="M318 112h22v36h-22z" fill="#14171c"/><path d="M340 117h320v26H340z" fill="#59616d"/>
+          <g><rect x="342" y="4" width="62" height="252" rx="9" fill="#c8102e"/><path d="M356 4v252M390 4v252" stroke="#14171c" stroke-opacity=".28" stroke-width="3"/><text x="373" y="139">25</text></g>
+          <g><rect x="408" y="4" width="50" height="252" rx="9" fill="#0b4fc4"/><path d="M420 4v252M446 4v252" stroke="#14171c" stroke-opacity=".28" stroke-width="3"/><text x="433" y="139">20</text></g>
+          <g><rect x="462" y="62" width="34" height="136" rx="7" fill="#fff"/><text x="479" y="139" style="fill:#14171c">5</text></g>
+          <g><rect x="501" y="98" width="42" height="64" rx="5" fill="#14171c"/><path d="M516 98V78h12v20z" fill="#14171c"/></g>
+        </svg>
+        </div>
+      <nav class="secciones" aria-label="Secciones"><a href="Ofertones.html">tecnología</a><a href="OfertonesFit.html" aria-current="page">fitness</a></nav></div>
+      <p id="estado" class="estado" role="status">conectando con los datos…</p>
+    </div>
+    <p id="resumen" class="resumen"></p>
+    <div class="paneles">
+      <section id="objetivo" class="panel objetivo" aria-label="La mejor oferta ahora mismo"></section>
+      <section id="senal" class="panel senal" aria-label="Histórico de la mejor oferta"></section>
+      <section id="registro" class="panel registro" aria-label="Últimas bajadas de precio"></section>
+    </div>
+  </div>
+</header>
+
+<main id="lista" class="ancho">
+  <form id="filtros" class="filtros" role="search" aria-label="Filtrar ofertas">
+    <label class="orden" for="f-texto"><span class="indicador" aria-hidden="true"><svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="3"><circle cx="10" cy="10" r="7"/><path d="M15 15l7 7"/></svg></span>
+      <input id="f-texto" type="search" aria-label="Buscar productos" placeholder="Busca whey, creatina, salsas…" autocomplete="off" spellcheck="false"></label>
+    <p class="ayuda">Atajos:
+      <button type="button" data-op="--min ">En su mínimo</button>
+      <button type="button" data-op="--kilo ">El kilo más barato</button>
+      <button type="button" data-op="--cat=salsas ">Salsas cero</button>
+      <button type="button" data-op="--nota=4,5 ">Nota de 4,5 o más</button>
+      <button type="button" data-op="--max=30 ">Hasta 30 €</button>
+      <button type="button" data-op="--tienda=myprotein ">MyProtein</button>
+      <button type="button" data-op="--limpiar ">Quitar filtros</button>
+      <span class="tecla">La tecla <kbd>/</kbd> te lleva al buscador.</span></p>
+    <div class="fila">
+      <label>Tienda<select id="f-tienda"></select></label>
+      <label>Valoración<select id="f-nota">
+        <option value="0">Cualquiera</option><option value="3.5">3,5 o más</option><option value="4">4 o más</option><option value="4.5">4,5 o más</option></select></label>
+      <label>Precio máximo<input id="f-max" type="number" min="0" step="10" inputmode="numeric" placeholder="sin límite"></label>
+      <label>Ordenar por<select id="f-orden">
+        <option value="mejor">Mejor oferta</option>
+        <option value="kilo">Precio por kilo: de menor a mayor</option>
+        <option value="valorados">Mejor valorados</option>
+        <option value="ahorro">Más por debajo de lo habitual</option>
+        <option value="tienda">Mayor descuento de la tienda</option>
+        <option value="barato">Precio: de menor a mayor</option>
+        <option value="caro">Precio: de mayor a menor</option>
+        <option value="nuevo">Cambio de precio más reciente</option></select></label>
+      <label class="casilla"><input id="f-min" type="checkbox"><span>Solo en su mínimo histórico</span></label>
+    </div>
+    <div id="f-cats" class="cats" role="group" aria-label="Categoría"></div>
+  </form>
+
+  <p id="cuenta" class="cuenta" aria-live="polite"></p>
+  <div id="rejilla" class="rejilla"></div>
+  <button id="mas" class="boton mas" type="button" hidden>ver más</button>
+</main>
+
+<footer class="pie">
+  <div class="ancho">
+    <h2>De dónde salen los datos</h2>
+    <ul id="tiendas" class="tiendas"></ul>
+    <p><b>Precios.</b> El mínimo y el máximo son los más extremos que se han podido registrar: lo que esta herramienta anota en cada pasada y, en buena parte de las tiendas, también las copias antiguas de cada ficha que guarda Wayback Machine. GymBeam, Promofarma, Planeta Huerto, Forum Sport y los supermercados solo tienen lo anotado desde que se puso en marcha. No incluyen el envío ni los códigos de descuento que se meten a mano.</p>
+    <p><b>Precio por kilo.</b> Se calcula con el tamaño que anuncia la tienda. Si un producto tiene varios, vale el que la tienda enseña en su listado, que suele ser el pequeño: el bote grande casi siempre sale mejor por kilo. En cápsulas verás el precio por unidad.</p>
+    <p><b>Salsas cero.</b> Son las que su tienda llama cero, light, sin azúcar o bajas en calorías. Las demás están en «Otras salsas».</p>
+    <p><b>Valoraciones.</b> Son la media de quienes lo han comprado en esa misma tienda. Chollometro no puntúa el producto, sino el chollo, en grados.</p>
+    <p id="pendientes"></p>
+  </div>
+</footer>
+
+<dialog id="ficha" class="ficha" aria-labelledby="ficha-nombre"></dialog>
+<div id="aviso" class="aviso" role="status" hidden></div>
+
+<script src="web/app.js"></script>
+</body>
+</html>

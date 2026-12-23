@@ -34,6 +34,14 @@ namespace Ofertones
         public string fval, dval;    // de donde sale y, si no va en estrellas, como lo dice la fuente
         public long tval;            // cuando se miro
         public bool archivado;       // ya se busco su pasado en Wayback Machine
+        // Solo en fitness:
+        public double cant;          // cuanto trae, en la unidad de um (0 = no se sabe)
+        public string um;            // kg, l o ud (capsulas, sobres...)
+        public long tcant;           // cuando se miro la ficha para saberlo
+        public int orden;            // en que listado salio: el primero de fuentes manda para la categoria
+        public string skus;          // variantes del mismo tamano, para leer copias antiguas
+        public double cupon;         // precio con el cupon que anuncia la tienda
+        [ScriptIgnore] public string pista;   // descripcion corta, solo para clasificar
         public List<Punto> h = new List<Punto>();   // observado por esta herramienta
         public List<Punto> w = new List<Punto>();   // copias antiguas de la ficha
     }
@@ -42,6 +50,7 @@ namespace Ofertones
     {
         public string tienda, error;
         public int productos, paginasOk, paginasMal;
+        public int siguiente;        // si la tienda pidio parar, por donde seguir la proxima vez
         public long ultima;
     }
 
@@ -50,21 +59,26 @@ namespace Ofertones
         public List<Producto> productos = new List<Producto>();
         public long listadosNota;   // ultima vez que se leyeron los listados de valoraciones
         public List<EstadoTienda> tiendas = new List<EstadoTienda>();
+        public Dictionary<string, long> copiasDe = new Dictionary<string, long>();   // cuando se pidio la lista de copias de cada tienda
         public long generado;
     }
 
     public class Tarea
     {
         public string tienda, categoria, url;
+        public string serie;         // paginas del mismo listado
+        public int pagina;
     }
 
-    public class Motor
+    public partial class Motor
     {
         const string Agente = "Mozilla/5.0 (compatible; Ofertones/1.0; uso personal)";
         static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
         readonly string dirDatos;
+        readonly bool fitness;
         readonly int pausaMs, minutosEntrePasadas, horasVisible;
+        readonly Dictionary<string, int> pausas = new Dictionary<string, int>();   // tiendas que piden ir mas despacio
         readonly List<Tarea> tareas = new List<Tarea>();
         readonly List<string> listadosNota = new List<string>();
         readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue, RecursionLimit = 200 };
@@ -83,17 +97,21 @@ namespace Ofertones
             minutosEntrePasadas = Convert.ToInt32(cfg["minutosEntrePasadas"]);
             pausaMs = Convert.ToInt32(cfg["pausaEntrePeticionesMs"]);
             horasVisible = Convert.ToInt32(cfg["horasVisible"]);
+            fitness = cfg.ContainsKey("tema") && (string)cfg["tema"] == "fitness";
+            if (cfg.ContainsKey("pausas"))
+                foreach (var x in (Dictionary<string, object>)cfg["pausas"]) pausas[x.Key] = Convert.ToInt32(x.Value);
             foreach (Dictionary<string, object> f in (IEnumerable)cfg["fuentes"])
             {
                 int paginas = Convert.ToInt32(f["paginas"]);
                 for (int p = 1; p <= paginas; p++)
                 {
-                    string u = (string)f["url"];
-                    u = p == 1 ? u.Replace("?page={p}", "") : u.Replace("{p}", p.ToString());
-                    tareas.Add(new Tarea { tienda = (string)f["tienda"], categoria = (string)f["categoria"], url = u });
+                    string serie = (string)f["url"];
+                    string u = p == 1 ? Regex.Replace(serie, @"[?&]\w+=\{p\}", "") : serie.Replace("{p}", p.ToString());
+                    tareas.Add(new Tarea { tienda = (string)f["tienda"], categoria = (string)f["categoria"], url = u, serie = serie, pagina = p });
                 }
             }
-            foreach (string u in (IEnumerable)cfg["valoracionesAlternate"]) listadosNota.Add(u);
+            if (cfg.ContainsKey("valoracionesAlternate"))
+                foreach (string u in (IEnumerable)cfg["valoracionesAlternate"]) listadosNota.Add(u);
             Cargar();
         }
 
@@ -114,8 +132,13 @@ namespace Ofertones
         {
             string tmp = ruta + ".tmp";
             File.WriteAllText(tmp, texto, new UTF8Encoding(false));
-            if (File.Exists(ruta)) File.Replace(tmp, ruta, conCopia ? ruta + ".bak" : null);
-            else File.Move(tmp, ruta);
+            if (!File.Exists(ruta)) { File.Move(tmp, ruta); return; }
+            // El antivirus o la copia de seguridad pueden tenerlo cogido un instante.
+            for (int intento = 1; ; intento++)
+            {
+                try { File.Replace(tmp, ruta, conCopia ? ruta + ".bak" : null); return; }
+                catch (IOException) { if (intento >= 5) throw; Thread.Sleep(400 * intento); }
+            }
         }
 
         void Guardar()
@@ -145,7 +168,8 @@ namespace Ofertones
         {
             var r = (HttpWebRequest)WebRequest.Create(url);
             r.UserAgent = Agente;
-            r.Accept = "text/html,application/xhtml+xml,application/xml,application/json;q=0.9,*/*;q=0.8";
+            // Sin pedir JSON: PrestaShop lo toma al pie de la letra y deja de mandar la pagina.
+            r.Accept = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
             r.Headers["Accept-Language"] = "es-ES,es;q=0.9";
             r.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
             r.Timeout = r.ReadWriteTimeout = segundos * 1000;
@@ -158,6 +182,9 @@ namespace Ofertones
         }
 
         // ---------------------------------------------------------------- pasada de precios
+
+        // Con margen, para que una pasada que se adelanta unos minutos no se salte el turno.
+        public bool Toca() { return Ahora() - bd.generado >= (minutosEntrePasadas - 15) * 60L; }
 
         public int Pasada()
         {
@@ -178,34 +205,48 @@ namespace Ofertones
             var est = new EstadoTienda { tienda = tienda };
             var previo = bd.tiendas.FirstOrDefault(t => t.tienda == tienda);
             if (previo != null) est.ultima = previo.ultima;
+            int espera, desde = previo == null ? 0 : previo.siguiente % lista.Count;
+            if (!pausas.TryGetValue(tienda, out espera)) espera = pausaMs;
             var vistos = new HashSet<string>();
+            string acabada = null;   // listado del que ya se ha leido la ultima pagina
+            bool pausa = false;
 
-            for (int i = 0; i < lista.Count; i++)
+            for (int k = 0; k < lista.Count; k++)
             {
-                if (i > 0) Thread.Sleep(pausaMs);
+                int i = (desde + k) % lista.Count;
+                if (lista[i].serie == acabada) continue;
+                if (pausa) Thread.Sleep(espera);
+                pausa = true;
                 try
                 {
                     string final;
                     string cuerpo = Descargar(lista[i].url, 25, out final);
-                    var hallados = Leer(lista[i], cuerpo);
-                    if (hallados.Count == 0) throw new Exception("la pagina no trae productos reconocibles");
-                    lock (candado)
-                        foreach (var p in hallados)
-                        {
-                            Anotar(p, ahora);
-                            vistos.Add(p.id);
-                        }
+                    var hallados = Leer(lista[i], cuerpo);   // null = se lee bien, pero ahora no hay nada del tema
+                    if (hallados != null && hallados.Count == 0 && lista[i].pagina == 1) throw new Exception("la pagina no trae productos reconocibles");
+                    int nuevos = 0;
+                    if (hallados != null)
+                        lock (candado)
+                            foreach (var p in hallados)
+                            {
+                                if (!vistos.Add(p.id)) continue;   // manda el primer listado en que sale
+                                nuevos++;
+                                p.orden = i;
+                                Anotar(p, ahora);
+                            }
+                    if (nuevos == 0 && lista[i].pagina > 1) acabada = lista[i].serie;
                     est.paginasOk++;
                 }
                 catch (Exception e)
                 {
+                    var we = e as WebException;
+                    var hr = we == null ? null : we.Response as HttpWebResponse;
+                    // Un 404 mas alla de la primera pagina solo dice que el listado se ha acabado.
+                    if (hr != null && hr.StatusCode == HttpStatusCode.NotFound && lista[i].pagina > 1) { acabada = lista[i].serie; continue; }
                     est.paginasMal++;
                     est.error = e.Message;
                     Registrar("AVISO " + tienda + ": " + lista[i].url + " -> " + e.Message);
-                    var we = e as WebException;
-                    var hr = we == null ? null : we.Response as HttpWebResponse;
-                    // Si la tienda pide parar, se para: ya se intentara en la proxima pasada.
-                    if (hr != null && ((int)hr.StatusCode == 429 || (int)hr.StatusCode == 403)) break;
+                    // Si la tienda pide parar, se para: la proxima pasada sigue por aqui.
+                    if (hr != null && ((int)hr.StatusCode == 429 || (int)hr.StatusCode == 403)) { est.siguiente = i; break; }
                 }
             }
             est.productos = vistos.Count;
@@ -227,7 +268,9 @@ namespace Ofertones
             else
             {
                 p.nombre = n.nombre; p.url = n.url; p.precio = n.precio;
-                p.refe = n.refe; p.tipoRef = n.tipoRef; p.agotado = n.agotado;
+                p.refe = n.refe; p.tipoRef = n.tipoRef; p.agotado = n.agotado; p.cupon = n.cupon;
+                if (n.cat != null && (p.cat == null || n.orden <= p.orden)) { p.cat = n.cat; p.orden = n.orden; }
+                if (n.cant > 0) { p.cant = n.cant; p.um = n.um; }
                 if (!string.IsNullOrEmpty(n.img)) p.img = n.img;
                 if (n.tval > 0) { p.val = n.val; p.nval = n.nval; p.fval = n.fval; p.dval = n.dval; p.tval = n.tval; }
             }
@@ -250,14 +293,19 @@ namespace Ofertones
                 case "Steam": l = LeerSteam(s); break;
                 case "Chollometro": l = LeerChollometro(s); break;
                 case "Amazon": l = LeerCamel(s); break;
-                default: throw new Exception("tienda sin lector: " + t.tienda);
+                default: l = LeerFitness(t, s); break;
             }
+            if (l == null) return null;
             foreach (var p in l)
             {
                 p.tienda = t.tienda;
-                if (p.cat == null) p.cat = t.categoria;
+                p.precio = Math.Round(p.precio, 2);
+                if (fitness) Afinar(p, p.cat ?? t.categoria);
+                else if (p.cat == null) p.cat = t.categoria;
                 if (p.refe <= p.precio) { p.refe = 0; p.tipoRef = null; }
+                if (p.cupon >= p.precio) p.cupon = 0;
             }
+            if (fitness && l.RemoveAll(p => p.cat == null) > 0 && l.Count == 0) return null;
             return l.Where(p => p.precio > 0 && !string.IsNullOrEmpty(p.nombre)).ToList();
         }
 
@@ -367,16 +415,19 @@ namespace Ofertones
         List<Producto> LeerChollometro(string s)
         {
             var l = new List<Producto>();
+            bool alguno = false;
             foreach (string a in s.Split(new[] { "<item>" }, StringSplitOptions.None).Skip(1))
             {
+                alguno = true;
                 string cat = Regex.Match(a, @"<category><!\[CDATA\[(.*?)\]\]>").Groups[1].Value;
-                if (!Regex.IsMatch(cat, "Electr[oó]nica|Gaming|Inform[aá]tica|Tecnolog|Telefon", RegexOptions.IgnoreCase)) continue;
+                if (!fitness && !Regex.IsMatch(cat, "Electr[oó]nica|Gaming|Inform[aá]tica|Tecnolog|Telefon", RegexOptions.IgnoreCase)) continue;
                 var mp = Regex.Match(a, @"price=""([0-9.,]+)\s*€");
                 var mu = Regex.Match(a, @"<link>(https://www\.chollometro\.com/[^<?]*-(\d+))");
                 if (!mp.Success || !mu.Success) continue;
                 string nombre = Limpiar(Regex.Match(a, @"<title><!\[CDATA\[(.*?)\]\]>", RegexOptions.Singleline).Groups[1].Value);
                 var mg = Regex.Match(nombre, @"^(-?\d+)\s*[º°]");
                 nombre = Regex.Replace(nombre, @"^-?\d+\s*[º°]\s*-\s*", "");
+                if (fitness && !FitnessSeguro.IsMatch(nombre)) continue;
                 l.Add(new Producto
                 {
                     dval = mg.Success ? mg.Groups[1].Value + "°" : null, fval = mg.Success ? "Chollometro" : null, tval = mg.Success ? Ahora() : 0,
@@ -385,10 +436,10 @@ namespace Ofertones
                     nombre = nombre,
                     img = Regex.Match(a, @"media:content[^>]*url=""([^""]+)""").Groups[1].Value.Replace("/re/150x150/", "/re/300x300/"),
                     precio = Euros(mp.Groups[1].Value),
-                    cat = Clasificar(nombre) ?? "Otros"
+                    cat = (fitness ? ClasificarFitness(nombre) : Clasificar(nombre)) ?? "Otros"
                 });
             }
-            return l;
+            return alguno && l.Count == 0 ? null : l;
         }
 
         List<Producto> LeerCamel(string s)
@@ -402,8 +453,8 @@ namespace Ofertones
                 if (!mt.Success || !mu.Success) continue;
                 alguno = true;
                 string nombre = Limpiar(mt.Groups[1].Value);
-                string cat = Clasificar(nombre);
-                if (cat == null) continue;   // el canal trae de todo; aqui solo interesa la tecnologia
+                string cat = !fitness ? Clasificar(nombre) : FitnessSeguro.IsMatch(nombre) ? ClasificarFitness(nombre) ?? "Otros" : null;
+                if (cat == null) continue;   // el canal trae de todo; aqui solo interesa lo del tema
                 l.Add(new Producto
                 {
                     id = "amz-" + mu.Groups[1].Value,
@@ -414,8 +465,7 @@ namespace Ofertones
                     tipoRef = "anterior"
                 });
             }
-            if (alguno && l.Count == 0) l.Add(new Producto());   // canal correcto pero sin tecnologia ahora mismo
-            return l;
+            return alguno && l.Count == 0 ? null : l;   // canal correcto pero sin nada del tema ahora mismo
         }
 
         static readonly string[,] Reglas = {
@@ -464,6 +514,7 @@ namespace Ofertones
         // rechaza. Las de Steam se miran juego a juego y se dan por buenas durante una semana.
         public void Valoraciones(int maximo)
         {
+            if (fitness) { Fichas(maximo); return; }
             long ahora = Ahora(), limite = ahora - horasVisible * 3600L, caduca = ahora - 7 * 86400L;
             if (ahora - bd.listadosNota > 3 * 86400L) ValorarListados();
             List<Producto> cola;
@@ -564,10 +615,15 @@ namespace Ofertones
 
         // ---------------------------------------------------------------- pasado: Wayback Machine
 
-        static bool TienePasado(Producto p) { return p.tienda == "MediaMarkt" || p.tienda == "Alternate"; }
-
-        static double PrecioDeFicha(Producto p, string s)
+        static bool TienePasado(Producto p)
         {
+            return p.tienda == "MediaMarkt" || p.tienda == "Alternate" || p.tienda == "Zumub" || FichaUnica.Contains(p.tienda)
+                || ((p.tienda == "MyProtein" || p.tienda == "Myvitamins") && !string.IsNullOrEmpty(p.skus));
+        }
+
+        double PrecioDeFicha(Producto p, string s)
+        {
+            if (fitness) return PrecioAntiguoFitness(p, s);
             Match m;
             if (p.tienda == "MediaMarkt")
             {
@@ -612,6 +668,12 @@ namespace Ofertones
                 .OrderBy(x => x.i).Select(x => x.p).ToList();
             if (cola.Count == 0) return;
             Registrar("Historico: " + cola.Count + " productos en cola, " + minutos.ToString("0", Inv) + " min de margen");
+            if (fitness)
+            {
+                DescartarSinCopia(cola, fin);
+                Guardar();
+                cola.RemoveAll(p => p.archivado);
+            }
 
             int hechos = 0, puntos = 0, fallos = 0;
             foreach (var p in cola)
@@ -634,9 +696,48 @@ namespace Ofertones
             Registrar("Historico: " + hechos + " productos revisados, " + puntos + " precios antiguos recuperados");
         }
 
+        static string Clave(string url)
+        {
+            string s = Regex.Replace(url, @"^https?://(www\.)?|[?#].*$", "");
+            return Uri.UnescapeDataString(Regex.Replace(s, @":\d+(?=/)", "")).TrimEnd('/').ToLowerInvariant();
+        }
+
+        // Una sola consulta por tienda dice que fichas tienen alguna copia; las demas no hace falta preguntarlas una a una.
+        int DescartarSinCopia(List<Producto> cola, DateTime fin)
+        {
+            int sin = 0;
+            const int tope = 60000;
+            foreach (var g in cola.GroupBy(p => p.tienda).Where(g => g.Count() >= 15).ToList())
+            {
+                long pedida;
+                if (bd.copiasDe.TryGetValue(g.Key, out pedida) && Ahora() - pedida < 7 * 86400L) continue;
+                if (DateTime.UtcNow.AddMinutes(1.5) >= fin) break;
+                bd.copiasDe[g.Key] = Ahora();
+                var urls = g.Select(p => p.url).ToList();
+                string comun = urls[0];
+                foreach (string u in urls) while (!u.StartsWith(comun, StringComparison.Ordinal)) comun = comun.Substring(0, comun.Length - 1);
+                comun = comun.Substring(0, comun.LastIndexOf('/') + 1);
+                if (comun.Length < 12) continue;
+                try
+                {
+                    Thread.Sleep(1500);
+                    string final, s = Descargar("https://web.archive.org/cdx/search/cdx?matchType=prefix&collapse=urlkey&filter=statuscode:200&fl=original&limit=" + tope + "&from="
+                        + DateTime.UtcNow.AddYears(-2).ToString("yyyyMMdd") + "&url=" + Uri.EscapeDataString(comun), 75, out final);
+                    var filas = s.Split('\n').Select(x => x.Trim()).Where(x => x.StartsWith("http")).ToList();
+                    if (filas.Count == 0 || filas.Count >= tope || s.Contains("<html")) continue;   // incompleto: se pregunta una a una
+                    var con = new HashSet<string>(filas.Select(Clave));
+                    int antes = sin;
+                    foreach (var p in g) if (!con.Contains(Clave(p.url))) { p.archivado = true; sin++; }
+                    Registrar("Historico: " + g.Key + ", " + (g.Count() - sin + antes) + " de " + g.Count() + " productos tienen copias antiguas");
+                }
+                catch (Exception e) { Registrar("Historico: sin lista de copias de " + g.Key + " (" + e.GetBaseException().Message + "); se mira ficha a ficha"); }
+            }
+            return sin;
+        }
+
         int PasadoDe(Producto p)
         {
-            string final, ficha = new Uri(p.url).AbsoluteUri;
+            string final, ficha = new Uri(p.url).GetLeftPart(UriPartial.Query);
             string desde = DateTime.UtcNow.AddYears(-2).ToString("yyyyMMdd");
             string cdx = DescargarArchivo("https://web.archive.org/cdx/search/cdx?filter=statuscode:200&fl=timestamp&collapse=timestamp:7&limit=200&from="
                 + desde + "&url=" + Uri.EscapeDataString(ficha), out final);
@@ -678,6 +779,15 @@ namespace Ofertones
             long limite = bd.generado - horasVisible * 3600L;
             Func<List<Punto>, object> plano = l => l.Select(x => new object[] { x.t, Math.Round(x.p, 2) }).ToArray();
             var visibles = bd.productos.Where(p => p.visto >= limite && !(p.tienda == "Steam" && Adultos.IsMatch(p.nombre))).ToList();
+            // Un precio por kilo disparatado casi siempre es un tamano mal puesto por la tienda (el peso de una barrita
+            // con el precio de la caja): mejor no ensenarlo.
+            var raros = new HashSet<Producto>();
+            foreach (var g in visibles.Where(p => p.cant > 0).GroupBy(p => p.cat + p.um).Where(g => g.Count() >= 8))
+            {
+                var o = g.Select(p => p.precio / p.cant).OrderBy(x => x).ToList();
+                double normal = o[o.Count / 2];
+                foreach (var p in g) if (p.precio / p.cant > normal * 4.5 || p.precio / p.cant < normal / 6) raros.Add(p);
+            }
             var salida = new Dictionary<string, object> {
                 { "generado", bd.generado },
                 { "publicado", Ahora() },
@@ -687,7 +797,7 @@ namespace Ofertones
                 { "productos", visibles.Select(p => new Dictionary<string, object> {
                     { "id", p.id }, { "tienda", p.tienda }, { "nombre", p.nombre }, { "url", p.url }, { "img", p.img },
                     { "cat", p.cat }, { "precio", Math.Round(p.precio, 2) }, { "refe", Math.Round(p.refe, 2) }, { "tipoRef", p.tipoRef },
-                    { "agotado", p.agotado }, { "val", Math.Round(p.val, 2) }, { "nval", p.nval }, { "fval", p.fval }, { "dval", p.dval }, { "visto", p.visto }, { "h", plano(p.h) }, { "w", plano(p.w) }
+                    { "agotado", p.agotado }, { "val", Math.Round(p.val, 2) }, { "nval", p.nval }, { "fval", p.fval }, { "dval", p.dval }, { "cant", raros.Contains(p) ? 0 : Math.Round(p.cant, 4) }, { "um", raros.Contains(p) ? null : p.um }, { "cupon", p.cupon }, { "visto", p.visto }, { "h", plano(p.h) }, { "w", plano(p.w) }
                 }).ToList() }
             };
             EscribirSeguro(Path.Combine(dirDatos, "ofertas.js"), "window.recibirOfertas(" + json.Serialize(salida) + ");", false);
