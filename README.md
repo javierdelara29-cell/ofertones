@@ -67,6 +67,8 @@ PcComponentes, Worten, Fnac y Neobyte bloquean los programas automáticos, así 
 | Supermercados | Eroski, Ahorramas, Supermercados MAS: solo lo cero y lo proteico | no |
 | Ofertas sueltas | Chollometro, Amazon (camelcamelcamel) | no |
 
+Dosfarma y Planeta Huerto cortan el paso a los programas automáticos a ratos. Cuando lo hacen, esta herramienta para, lo vuelve a intentar en la siguiente pasada y mantiene sus últimos precios 48 horas; después dejan de salir hasta que vuelvan a responder.
+
 HSN, Nutritienda, Prozis, Decathlon y Carrefour bloquean los programas automáticos; Bulk no enseña los precios sin abrir un navegador. Por eso no están, aunque Promofarma vende algunos productos de HSN.
 
 ### Precio por kilo
