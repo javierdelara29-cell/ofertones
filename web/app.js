@@ -39,7 +39,7 @@
     ['Creatina', /^(?!.*(barrita|gomi|gummi)).*(creapure|creavitalis)/i, 'creatina con sello de pureza'], ['Creatina', /^(?!.*(barrita|gomi|gummi|colágeno)).*creatin/i, 'creatina'],
     ['Barritas', /prote|crunch|carb killa|zero|low sugar/i, 'barritas proteicas'], ['Barritas', /./, 'otras barritas'],
     ['Salsas cero', /./, 'salsas cero'], ['Cremas para untar', /cacahuete|peanut/i, 'crema de cacahuete'], ['Avena y harinas', /avena|oat/i, 'avena'],
-    ['Gainers y carbohidratos', /gainer|mass\b|masa/i, 'gainers'], ['Gainers y carbohidratos', /maltodex|dextros|amilopect|amylopect|cicl?odex|cyclic|palatinos/i, 'carbohidratos en polvo']
+    ['Gainers y carbohidratos', /gainer|mass\b|masa/i, 'gainers'], ['Gainers y carbohidratos', /amilopect|amylopect|c[iy]clo ?dex|cyclic|cluster|palatinos/i, 'ciclodextrina y amilopectina'], ['Gainers y carbohidratos', /maltodex|dextros/i, 'dextrosa y maltodextrina']
   ];
   const familia = p => p.cant > 0 && p.um !== 'ud' && (GRUPOS.find(([c, r]) => c === p.cat && r.test(p.nombre)) || [])[2] || '';
   const UNIDAD = { kg: 'kilo', l: 'litro', ud: 'unidad' };
@@ -78,15 +78,17 @@
     if (chollo) sello = `−${pct(valor)} ${POR[p.um]}`;
     if (p.agotado) sello = 'agotado';
 
+    // Si su tienda lleva dos pasadas sin responder, ese precio ya no es seguro: no se recomienda ni se compara con el.
+    const viejo = KILO && datos.generado - p.visto > datos.cadaMinutos * 120;
     // Con pocas opiniones la nota se acerca a la media (4,3): un 5 de una sola persona no gana a un 4,8 de mil.
     const n = p.nval || (p.val ? 30 : 0), pond = p.val ? (n * p.val + 12 * 4.3) / (n + 12) : 0;
     const base = { minimo: 100, cerca: 60, nuevo: 0, normal: 15, caro: -20 }[nivel];
-    const puntos = base + ahorro * 120 + (nivel === 'minimo' ? Math.min(15, dias / 30) : 0) + (nivel === 'nuevo' ? Math.min(dto, 0.6) * (KILO || p.cat === 'Juegos' ? 25 : 55) + Math.min(valor, 0.45) * 90 : inflado ? 0 : dto * 15)
-      + (nivel === 'nuevo' ? 0 : Math.min(valor, 0.45) * 40) + (pond ? Math.max(-30, Math.min(12, (pond - 4.3) * 30)) : 0) - (p.agotado ? 300 : 0) - (KILO && /\bsample\b|\bmuestra\b/i.test(p.nombre) ? 40 : 0);   // una muestra suelta no es un oferton
+    const puntos = base + ahorro * 120 + (nivel === 'minimo' ? Math.min(15, dias / 30) : 0) + (nivel === 'nuevo' ? Math.min(dto, 0.6) * (KILO ? 8 : p.cat === 'Juegos' ? 25 : 55) + Math.min(valor, 0.65) * 90 : inflado ? 0 : dto * 15)
+      + (nivel === 'nuevo' ? 0 : Math.min(valor, 0.45) * 40) + (pond ? Math.max(-30, Math.min(12, (pond - 4.3) * 30)) : 0) - (p.agotado ? 300 : 0) - (viejo ? 80 : 0) - (KILO && /\bsample\b|\bmuestra\b/i.test(p.nombre) ? 40 : 0);   // una muestra suelta no es un oferton
 
     let cambio = 0, de = 0;
     for (let i = 1; i < pts.length; i++) if (Math.abs(pts[i].v - pts[i - 1].v) > 0.004) { cambio = pts[i].t; de = pts[i - 1].v; }
-    return { ...p, pts, min, max, habitual, fiable, dto, ahorro, inflado, nivel, sello, chollo, fam, pu, normal, valor, puntos, pond, cambio, de, buscar: norm(p.nombre + ' ' + p.cat + ' ' + p.tienda) };
+    return { ...p, pts, min, max, habitual, fiable, dto, ahorro, inflado, nivel, sello, chollo, fam, pu, normal, valor, viejo, puntos, pond, cambio, de, buscar: norm(p.nombre + ' ' + p.cat + ' ' + p.tienda) };
   }
 
   function explicar(p) {
@@ -267,7 +269,7 @@
 
   // Mientras no hay historico que dibujar: el mejor precio por kilo de cada tienda en ese mismo grupo.
   function comparar(p) {
-    const suyos = lista.filter(q => q.fam === p.fam && q.um === p.um && !q.agotado && q.valor > -0.5 && (!q.normal || q.pu > q.normal * 0.25)).sort((a, b) => a.pu - b.pu);
+    const suyos = lista.filter(q => q.fam === p.fam && q.um === p.um && !q.agotado && !q.viejo && q.valor > -0.5 && (!q.normal || q.pu > q.normal * 0.25)).sort((a, b) => a.pu - b.pu);
     const tiendas = new Set([p.tienda]), otros = suyos.filter(q => !tiendas.has(q.tienda) && tiendas.add(q.tienda)).slice(0, 6);
     const filas = [p, ...otros].sort((a, b) => a.pu - b.pu), tope = Math.max(p.normal, ...filas.map(q => q.pu));
     const barra = v => `<i style="width:${(v / tope * 100).toFixed(1)}%"></i>`;
