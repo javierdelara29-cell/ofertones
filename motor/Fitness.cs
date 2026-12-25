@@ -167,7 +167,7 @@ namespace Ofertones
             return l;
         }
 
-        List<Producto> LeerPrestaShop(string s, string pre, string tienda)
+        public List<Producto> LeerPrestaShop(string s, string pre, string tienda)
         {
             var l = new List<Producto>();
             foreach (string a in Trozos(s, @"<article[^>]*product-miniature"))
@@ -179,14 +179,22 @@ namespace Ofertones
                 string url = mt.Groups[1].Value, nombre = SinEtiquetas(mt.Groups[2].Value);
                 // Vitobest y MegaPlus dejan el tamano en la direccion: ...#/38-tamano-500_g_11_lb
                 string tam = Uno(url, @"(?:tamano|envase|peso|formato|cantidad)-(\d+(?:_\d+)?_?(?:kg|g|gr|ml|l|caps\w*|comp\w*|uds?))(?:_|/|$)").Replace("_", " ");
-                tam = Regex.Replace(tam, @"^(\d) (\d+) (kg|l)", "$1.$2 $3");
-                if (tam != "" && !Regex.IsMatch(nombre, @"\d\s*(?:g|gr|kg|ml|l)\b", RegexOptions.IgnoreCase)) nombre += " " + tam;
+                tam = Regex.Replace(tam, @"^(\d) (\d+) (kg|l)", "$1.$2 $3", Ic);
+                // PrestaShop elimina el punto/coma en slugs de atributos ("1,8 kg" -> "18_kg", "0,5 kg" -> "05_kg").
+                var mDec = Regex.Match(tam, @"^(\d)(\d{1,2}) (kg|l)$", Ic);
+                if (mDec.Success)
+                {
+                    double bruto = EnPunto(mDec.Groups[1].Value + mDec.Groups[2].Value);
+                    if (mDec.Groups[1].Value == "0" || (bruto >= 11 && precio / bruto < 5.0))
+                        tam = mDec.Groups[1].Value + "." + mDec.Groups[2].Value + " " + mDec.Groups[3].Value;
+                }
+                if (tam != "" && !Regex.IsMatch(nombre, @"\d\s*(?:g|gr|kg|ml|l)\b", Ic)) nombre += " " + tam;
                 l.Add(new Producto
                 {
                     id = pre + id, url = Regex.Replace(url, "#.*$", ""), nombre = Suavizar(nombre), precio = precio,
                     img = Uno(a, @"(https://[^""\s]+-(?:home_default|catalog_medium)/[^""\s]+)"),
                     refe = Euros(Uno(a, @"regular-price[^>]*>\s*" + Dinero)), tipoRef = "anterior",
-                    agotado = Regex.IsMatch(a, @">\s*(?:Agotado|Sin stock|Fuera de stock)\s*<", RegexOptions.IgnoreCase)
+                    agotado = Regex.IsMatch(a, @">\s*(?:Agotado|Sin stock|Fuera de stock)\s*<", Ic)
                 });
             }
             return l;
@@ -316,19 +324,20 @@ namespace Ofertones
                 double precio = EnPunto(Uno(a, @"data-price=""([\d.]+)"""));
                 if (id == "" || url == "" || precio <= 0) continue;
                 string marca = Limpiar(Uno(a, @"data-brand=""([^""]*)""")), nombre = Suavizar(Limpiar(Uno(a, @"data-title=""([^""]*)""")));
+                double refe = Euros(Uno(a, @"class=""[^""]*(?:old|before|strike)[^""]*""[^>]*>\s*" + Dinero));
                 l.Add(new Producto
                 {
                     id = "for-" + id, url = "https://www.forumsport.com" + url, precio = precio,
                     nombre = nombre.IndexOf(marca, StringComparison.OrdinalIgnoreCase) < 0 ? marca + " " + nombre : nombre,
                     img = Regex.Replace(WebUtility.HtmlDecode(Uno(a, @"<img[^>]*?src=""(/(?:es-es/images|medias)/[^""\s]+)""")), "^/", "https://www.forumsport.com/"),
-                    refe = precio < Euros(Uno(a, @"class=""[^""]*(?:old|before|strike)[^""]*""[^>]*>\s*" + Dinero)) ? Euros(Uno(a, @"class=""[^""]*(?:old|before|strike)[^""]*""[^>]*>\s*" + Dinero)) : 0, tipoRef = "anterior"
+                    refe = precio < refe ? refe : 0, tipoRef = "anterior"
                 });
             }
             return l;
         }
 
         // Planeta Huerto: catalogo de Shopify en JSON.
-        List<Producto> LeerShopify(string s, string pre, string web)
+        public List<Producto> LeerShopify(string s, string pre, string web)
         {
             var l = new List<Producto>();
             var raiz = (Dictionary<string, object>)json.DeserializeObject(s);
@@ -336,13 +345,37 @@ namespace Ofertones
             {
                 var vs = ((IEnumerable)it["variants"]).OfType<Dictionary<string, object>>().Where(v => EnPunto(Texto(v, "price")) > 0).OrderBy(v => EnPunto(Texto(v, "price"))).ToList();
                 if (vs.Count == 0) continue;
+                var disp = vs.Where(v => Texto(v, "available") == "True").ToList();
+                var elegida = (disp.Count > 0 ? disp : vs)[0];
+                double precio = EnPunto(Texto(elegida, "price"));
+                double maxPrecio = EnPunto(Texto(vs[vs.Count - 1], "price"));
+                string titulo = Suavizar(Limpiar(Texto(it, "title")));
+                string vTit = Limpiar(Texto(elegida, "title"));
+                bool tieneVTit = vs.Count > 1 && !string.IsNullOrEmpty(vTit) && !vTit.Equals("Default Title", StringComparison.OrdinalIgnoreCase);
+
+                double vCant = 0; string vUm = null;
+                if (tieneVTit) Medir(vTit, out vCant, out vUm);
+                // Si el producto tiene varias variantes con gran salto de precio (p. ej. 1 barrita vs caja de 30),
+                // no heredar el tamano de caja del titulo padre.
+                bool varianteDistinta = vs.Count > 1 && maxPrecio >= precio * 3.0 && vCant <= 0;
+                if (varianteDistinta)
+                {
+                    double gramos = EnPunto(Texto(elegida, "grams"));
+                    if (gramos >= 15 && gramos <= 30000) { vCant = gramos / 1000.0; vUm = "kg"; }
+                }
+                string nombre = titulo;
+                if (tieneVTit && nombre.IndexOf(vTit, StringComparison.OrdinalIgnoreCase) < 0 && vTit.Length <= 40)
+                    nombre += " (" + vTit + ")";
+
                 var foto = ((IEnumerable)it["images"]).OfType<Dictionary<string, object>>().FirstOrDefault();
+                string imgSrc = foto == null ? null : Texto(foto, "src");
                 l.Add(new Producto
                 {
-                    id = pre + Texto(it, "id"), url = web + "/products/" + Texto(it, "handle"), nombre = Suavizar(Limpiar(Texto(it, "title"))),
-                    img = foto == null ? null : Texto(foto, "src") + (Texto(foto, "src").Contains("?") ? "&" : "?") + "width=360",
-                    precio = EnPunto(Texto(vs[0], "price")), refe = EnPunto(Texto(vs[0], "compare_at_price")), tipoRef = "anterior",
-                    agotado = !vs.Any(v => Texto(v, "available") == "True")
+                    id = pre + Texto(it, "id"), url = web + "/products/" + Texto(it, "handle"), nombre = nombre,
+                    img = string.IsNullOrEmpty(imgSrc) ? null : imgSrc + (imgSrc.Contains("?") ? "&" : "?") + "width=360",
+                    precio = precio, refe = EnPunto(Texto(elegida, "compare_at_price")), tipoRef = "anterior",
+                    cant = vCant, um = vUm, sinMedir = varianteDistinta && vCant <= 0,
+                    agotado = disp.Count == 0
                 });
             }
             return l;
@@ -404,12 +437,15 @@ namespace Ofertones
 
         // ---------------------------------------------------------------- cuanto trae
 
-        static readonly Regex Miles = new Regex(@"\b(\d{1,2})[.](\d{3})(?=\s*(?:g|gr|grs|gramos|ml)\b)");
+        static readonly Regex Miles = new Regex(@"\b([1-9]\d?)[.](\d{3})(?=\s*(?:g|gr|grs|gramos|ml)\b)");
+        static readonly Regex MilesEspacio = new Regex(@"(?<!\b(?:pack|lote|caja|formula|f[oó]rmula|fase|tipo|omega|vitamina|vit|n[º°]?|step|stage|level|tier|x)\s)(?<![:+\-./\d]|\d\s)\b([1-9])\s(\d{3})(?=\s*(?:g|gr|grs|gramos|ml)\b)");
         const string Num = @"(\d+(?:\.\d+)?)", Uni = @"(kgs?|kilos?|g|gr|grs|gramos?|ml|cl|l|litros?)\b";
         static readonly Regex NporM = new Regex(@"(?<![\d.])(\d{1,3})\s*(x|×|\*|(?:uds?|unidades|barritas?|sobres|sticks?|geles|sachets|bolsas|monodosis|botellas|latas)\.?\s*(?:de|x)?)\s*" + Num + @"\s*" + Uni);
         static readonly Regex MporN = new Regex(@"(?<![\d.])" + Num + @"\s*(kgs?|gr?|grs|ml|l)\s*(?:x|×|\*)\s*(\d{1,3})\b");
         static readonly Regex Peso = new Regex(@"(?<![\d.])" + Num + @"\s*" + Uni + @"(?!\s*(?:de\s+)?(?:prote|carb|az[uú]c|fibra|cafe|bcaa|eaa|por\b|/))");
-        static readonly Regex Capsulas = new Regex(@"(?<![\d.])(\d{2,4})\s*(?:ch\.?\s*|(?:soft|hard|veg(?:an|etales|gie)?|v)[\s.-]*)?(?:c[aá]ps?(?:ulas?)?|tab(?:s|letas?|lets?)?|compr?(?:imidos)?|perlas|gels|gominolas|gummies|masticables|pastillas|kaps?)\b");
+        static readonly Regex Capsulas = new Regex(@"(?<![\d.]|\b[a-wyz])(\d{2,4})\s*(?:ch\.?\s*|(?:soft|hard|veg(?:an|etales|gie)?|v)[\s.-]*)?(?:c[aá]ps?(?:ulas?)?|tab(?:s|letas?|lets?)?|compr?(?:imidos)?|perlas|gels|gominolas|gummies|masticables|pastillas|kaps?)\b");
+        static readonly Regex CajaExplicita = new Regex(@"(?<![\d.,])(\d{1,2})\s*(?:[x×]\s*)?(barritas?|bars?|geles?|sobres?|sticks?|latas?|botellas?)\b");
+        static readonly Regex CajaUds = new Regex(@"(?<![\d.,])(\d{1,2})\s*(?:[x×]\s*)?(?:uds?|unidades)\b");
 
         static double Base1(double v, string u, out string um)
         {
@@ -425,13 +461,14 @@ namespace Ofertones
             if (string.IsNullOrEmpty(texto)) return;
             string s = Regex.Replace(texto.ToLowerInvariant().Replace('\u00a0', ' '), @"[®™]", " ");
             s = Miles.Replace(Regex.Replace(s, @"(\d),(\d)", "$1.$2"), "$1$2");
+            s = MilesEspacio.Replace(s, "$1$2");
 
             var m = NporM.Match(s);
             if (m.Success)
             {
                 double uno = Base1(EnPunto(m.Groups[3].Value), m.Groups[4].Value, out um);
                 // "30 sticks 150 g" son 150 g en total; "12 barritas de 45 g", 540 g.
-                bool total = uno >= 0.12 && !Regex.IsMatch(m.Groups[2].Value, @"x|×|\*|\bde\b");
+                bool total = uno >= 0.12 && !Regex.IsMatch(m.Groups[2].Value, @"x|×|\*|\bde\b|latas|botellas");
                 cant = total ? uno : EnPunto(m.Groups[1].Value) * uno;
             }
             else if ((m = MporN.Match(s)).Success) cant = EnPunto(m.Groups[3].Value) * Base1(EnPunto(m.Groups[1].Value), m.Groups[2].Value, out um);
@@ -454,9 +491,14 @@ namespace Ofertones
                 // Dos pesos en un lote ("whey 1kg + creatina 500g") no se pueden comparar con nada.
                 if (pesos.Count == 0 || (pesos.Count > 1 && s.Contains("+"))) return;
                 cant = pesos.Max(); um = u1;
-                // "Barrita 35 g ... 12 uds": la caja entera.
-                var caja = Regex.Match(s, @"(?<![\d.,])(\d{1,2})\s*(?:uds?|unidades|barritas|bars)\b");
-                if (cant < 0.13 && caja.Success && EnPunto(caja.Groups[1].Value) > 1) cant *= EnPunto(caja.Groups[1].Value);
+                // "Pack 6x Barritas ..., 55 g" o "Barrita 35 g ... 12 uds": la caja entera.
+                var mExp = CajaExplicita.Match(s);
+                var mUds = CajaUds.Match(s);
+                bool multiplicado = false;
+                if (cant < 0.13 && mExp.Success && EnPunto(mExp.Groups[1].Value) > 1) { cant *= EnPunto(mExp.Groups[1].Value); multiplicado = true; }
+                else if (cant <= 0.095 && mUds.Success && EnPunto(mUds.Groups[1].Value) > 1) { cant *= EnPunto(mUds.Groups[1].Value); multiplicado = true; }
+                // "Caja High Fructose Gel 80g" sin indicar cuantas unidades trae: no dividir el precio de la caja por un solo gel.
+                if (!multiplicado && cant < 0.15 && Regex.IsMatch(s, @"\b(caja|display)\b(?!\s*(?:de\s*)?\d)")) { cant = 0; um = null; return; }
             }
             if (cant < 0.015 || cant > 30) { cant = 0; um = null; }
         }
@@ -470,13 +512,13 @@ namespace Ofertones
         static readonly Regex EsSabor = new Regex(@"\b(flavdrops|flavou?r drops|gotas|saborizante|aromas?|edulcorante|endulzante|stevia|eritritol|erythritol|sucralosa|xilitol|flavou?ring)\b", Ic);
 
         static readonly string[,] ReglasFit = {
-            { "Accesorios",         @"\b(shaker|mezclador|coctelera|botella|bid[oó]n|guantes?|straps?|cintur[oó]n|mochila|bolsa de deporte|camiseta|sudadera|pantal[oó]n|leggings?|calcetines|gorra|toalla|mancuernas?|kettlebell|pesa rusa|rodillo|foam roller|esterilla|comba|mu[ñn]equeras?|rodilleras?|coderas?|bandas? (?:el[aá]sticas?|de resistencia)|pastillero|riñonera|chaleco|pantalones|shorts|sujetador|tabla de equilibrio|barra ol[ií]mpica|discos?|toallas?)\b" },
+            { "Accesorios",         @"\b(shaker|mezclador|coctelera|botella|bottles?|coffee cup|tumbler|mug(?!\s*cake)|termo|thermos|bid[oó]n|guantes?|straps?|cintur[oó]n|mochila|bolsa de deporte|camiseta|sudadera|pantal[oó]n|leggings?|calcetines|gorra|toalla|mancuernas?|kettlebell|pesa rusa|rodillo|foam roller|esterilla|comba|mu[ñn]equeras?|rodilleras?|coderas?|bandas? (?:el[aá]sticas?|de resistencia)|cintas? (?:el[aá]sticas?|de resistencia)|pastillero|riñonera|chaleco|pantalones|shorts|sujetador|tabla de equilibrio|barra ol[ií]mpica|discos?|toallas?)\b" },
             { "Barritas",           @"\b(barritas?|bars?|flapjacks?|wafers?|barquillos?)\b" },
             { "Creatina",           @"\b(creatin[ae]?s?|crea\w*pure|creatrust|kre-?alkalyn)\b" },
             { "Pre-entreno",        @"\b(pre-?entren\w*|pre-?workout|pump|citrulina|citrulline|beta-?alanin[ae]|cafe[ií]na|caffeine|[oó]xido n[ií]trico)\b" },
             { "Aminoácidos",        @"\b(bcaa\w*|eaa\w*|amino\w*|glutamin[ae]|leucin[ae]|arginin[ae]|hmb|taurin[ae]|l-?tirosina|lisina)\b" },
             { "Quemagrasas",        @"\b(quemagrasas|quemador\w*|carnitin[ae]|termog[eé]nic\w*|fat burner|cla|thermo\w*)\b" },
-            { "Gainers y carbohidratos", @"\b(gainer|mass|carbo\w*|maltodextrina|dextrosa|ciclodextrina|cyclic dextrin|amilopectina|vitargo|crema de arroz|cream of rice)\b" },
+            { "Gainers y carbohidratos", @"\b(gainer|ganador(?:es)? de peso|mass|carbo\w*|maltodextrina|dextrosa|ciclodextrina|cyclic dextrin|amilopectina|vitargo|crema de arroz|cream of rice)\b" },
             { "Snacks proteicos",   @"\b(cookies?|galletas?|brownies?|snacks?|chips|crisps|nachos|tortitas?|pancakes?|gofres?|pudding|mousse|chocolate prote\w*|palomitas|jerky|cecina|pizza|pasta|cereales|granola|muesli)\b" },
             { "Proteína en polvo",  @"\b(prote[ií]n\w*|\w*whey|isolate|aislado|case[ií]n\w*|iso ?100|suero)\b" },
             { "Avena y harinas",    @"\b(avena|harinas?|oats?|porridge)\b" },
@@ -488,10 +530,15 @@ namespace Ofertones
         // Los sabores enganan ("whey sabor cookies", "avena galleta"): lo que es polvo o harina se decide antes.
         static readonly Regex EsPolvo = new Regex(@"\b(\w*whey|isolate|case[ií]na|casein|prote[ií]na (?:vegana|en polvo|de suero|aislada|de guisante|de soja))\b", Ic);
         static readonly Regex EsHarina = new Regex(@"\b(harinas?|oatmeal|copos de avena|crema de arroz)\b", Ic);
-        static readonly Regex NoPolvo = new Regex(@"\b(barritas?|bars?|flapjacks?|wafers?|cookies? de|galletas? (?:de|prote)\w*|tortitas?|pancakes?|gofres?|pudding|mousse|crema prote\w*|spread|batidos? listos?|rtd|gainer|creatin\w*)\b", Ic);
+        static readonly Regex NoPolvo = new Regex(@"\b(barritas?|bars?|flapjacks?|wafers?|cookies? de|galletas? (?:de|prote)\w*|tortitas?|pancakes?|gofres?|pudding|mousse|crema prote\w*|spread|batidos? listos?|rtd|gainer|ganador(?:es)? de peso|creatin\w*)\b", Ic);
 
-        static string ClasificarFitness(string nombre)
+        // Lo que ya viene para beber se vende por mililitros; un "recovery drink" o un "protein shake" de 1 kg es polvo.
+        static readonly Regex EsListo = new Regex(@"\b(bebidas?|drink|batidos?|shake)\b.*\d\s*ml\b|\bprotein shake\b.*\b1 ud\b", Ic);
+        static readonly Regex EnDosis = new Regex(@"\d\s*(sobres|sticks?|viales|ampollas|sachets)\b", Ic);
+
+        public static string ClasificarFitness(string nombre)
         {
+            if (EsListo.IsMatch(nombre) && !Regex.IsMatch(nombre, @"\bgel(es)?\b", Ic)) return "Bebidas";
             if (Regex.IsMatch(nombre, @"\bclaras?\b.*\b(huevo|l[ií]quidas?)\b|\begg whites?\b.*\bliquid", Ic)) return "Lácteos y claras";
             if (EsHarina.IsMatch(nombre) && (!NoPolvo.IsMatch(nombre) || Regex.IsMatch(nombre, @"^(oatmeal|harina|copos)\b", Ic))) return "Avena y harinas";
             if (EsPolvo.IsMatch(nombre) && !NoPolvo.IsMatch(nombre)) return "Proteína en polvo";
@@ -507,7 +554,8 @@ namespace Ofertones
         static readonly Regex FitnessSeguro = new Regex(@"\b(prote[ií]na (?:en polvo|whey|de suero|vegana|aislad\w+)|whey|creatina|barritas? (?:de prote|prote|energ)\w*|bcaa|pre-?entreno|(?:mantequilla|crema) de cacahuete|gainer|omega[- ]?3|col[aá]geno|magnesio|multivitam\w*|isot[oó]nic\w*|myprotein|prozis|hsn|optimum nutrition|mancuernas?|kettlebell|pesas? rusas?|banco de (?:musculaci[oó]n|pesas)|esterilla|cinta de correr|bicicleta est[aá]tica|bandas? el[aá]sticas?|shaker|foam roller)\b|\b(?:salsa|ketchup|sirope|mayonesa)\b.*\b(?:zero|0 ?%|sin az[uú]car)", Ic);
 
         // La seccion de la tienda manda, salvo cuando el nombre deja claro que es otra cosa.
-        static readonly HashSet<string> Mezcladas = new HashSet<string> { "Ofertas", "Farmacia", "Proteína en polvo", "Snacks proteicos", "Salsas", "Salsas cero", "Barritas", "Geles y energía", "Bebidas" };
+        static readonly HashSet<string> Mezcladas = new HashSet<string> { "Ofertas", "Farmacia", "Proteína en polvo", "Gainers y carbohidratos", "Snacks proteicos", "Salsas", "Salsas cero", "Barritas", "Geles y energía", "Bebidas" };
+        static readonly Regex PackFormatoUnico = new Regex(@"\b(?:xl|eco|refill|value|family|mega|pouch|travel|ahorro)\s+pack\b", Ic);
 
         // Pasillos de supermercado: null = no es ni cero ni proteico y no entra.
         static string DeSuper(string n)
@@ -521,12 +569,24 @@ namespace Ofertones
             return c == "Proteína en polvo" && !Regex.IsMatch(n, @"\b(whey|polvo|bote|bolsa)\b", Ic) ? "Snacks proteicos" : c;
         }
 
-        void Afinar(Producto p, string origen)
+        // El nombre dice un tamano de envase, aunque Medir no lo haya dado por bueno. Los "5 g" de una dosis no cuentan.
+        static bool NombraTamano(string nombre)
+        {
+            string um;
+            return Peso.Matches(Regex.Replace(nombre.ToLowerInvariant(), @"(\d),(\d)", "$1.$2")).Cast<Match>()
+                .Any(m => Base1(EnPunto(m.Groups[1].Value), m.Groups[2].Value, out um) >= 0.015);
+        }
+
+        public static void Afinar(Producto p, string origen)
         {
             string todo = p.nombre + " " + p.pista;
             p.cat = origen;
+            bool esLote = Regex.IsMatch(p.nombre, @"\b(packs?|lote|bundle)\b|\d\s*(?:k?g|caps\w*)\b.*\+.*\d\s*(?:k?g|caps\w*)\b", Ic)
+                && !Regex.IsMatch(p.nombre, @"\bregalo\b|\b(barritas?|bars?)\b", Ic)
+                && !PackFormatoUnico.IsMatch(p.nombre)
+                && !origen.StartsWith("Salsas");
             if (origen == "Súper") { p.cat = DeSuper(p.nombre); if (p.cat == null) return; }
-            else if (Regex.IsMatch(p.nombre, @"\b(packs?|lote|bundle)\b|\d\s*(?:k?g|caps\w*)\b.*\+.*\d\s*(?:k?g|caps\w*)\b", Ic) && !Regex.IsMatch(p.nombre, @"\bregalo\b|\b(barritas?|bars?)\b", Ic) && !origen.StartsWith("Salsas")) p.cat = "Packs";
+            else if (esLote) p.cat = "Packs";
             else if (Mezcladas.Contains(origen))
             {
                 string c = ClasificarFitness(p.nombre);
@@ -535,20 +595,25 @@ namespace Ofertones
                     p.cat = EsUntar.IsMatch(p.nombre) && !EsSalsa.IsMatch(p.nombre) ? "Cremas para untar" : EsSabor.IsMatch(p.nombre) ? "Sabores y endulzantes"
                         : origen == "Salsas cero" || EsCero.IsMatch(todo) ? "Salsas cero" : "Otras salsas";
                 else if (origen == "Ofertas") p.cat = c ?? "Otros";
-                else if (origen == "Farmacia") p.cat = c ?? "Vitaminas y salud";
+                else if (origen == "Farmacia") p.cat = c ?? (p.tienda == "Myvitamins" || EnDosis.IsMatch(p.nombre) || Capsulas.IsMatch(p.nombre.ToLowerInvariant()) ? "Vitaminas y salud" : "Otros");
                 else if (c == null) p.cat = origen;
+                else if (origen == "Gainers y carbohidratos") p.cat = c == "Avena y harinas" ? c : origen;
                 else if (origen == "Proteína en polvo")
                     p.cat = Regex.IsMatch(p.nombre, @"col[aá]geno|collagen", Ic) ? "Vitaminas y salud"
                         : c == "Aminoácidos" || c == "Pre-entreno" || c == "Quemagrasas" || c == "Vitaminas y salud" || c == "Geles y energía" ? origen : c;
                 else if ((origen == "Barritas" || origen == "Snacks proteicos" || origen == "Bebidas") && (c == "Proteína en polvo" || c == "Aminoácidos" || c == "Vitaminas y salud" || c == "Pre-entreno" || c == "Creatina" || (c == "Geles y energía" && origen != "Barritas"))) p.cat = origen;
                 else p.cat = c;
             }
-            if (p.cant <= 0) Medir(p.nombre, out p.cant, out p.um);
-            if (p.cat == "Packs" || p.cat == "Accesorios" || (p.um == "kg" && (p.precio / p.cant > 900 || p.precio / p.cant < 0.8))) { p.cant = 0; p.um = null; }
+            if (p.cant <= 0 && !p.sinMedir)
+            {
+                Medir(p.nombre, out p.cant, out p.um);
+                p.sinMedir = p.cant <= 0 && NombraTamano(p.nombre);
+            }
+            if (p.cat == "Packs" || p.cat == "Accesorios" || (p.cant > 0 && p.um == "kg" && (p.precio / p.cant > 900 || p.precio / p.cant < 0.8))) { p.cant = 0; p.um = null; }
         }
 
         // "CREATINA CREAPURE 500G" -> "Creatina Creapure 500g"
-        static string Suavizar(string s)
+        public static string Suavizar(string s)
         {
             if (s.Count(char.IsLower) > s.Count(char.IsUpper)) return s;
             s = CultureInfo.GetCultureInfo("es-ES").TextInfo.ToTitleCase(s.ToLowerInvariant());
@@ -563,7 +628,7 @@ namespace Ofertones
         {
             long ahora = Ahora(), limite = ahora - horasVisible * 3600L;
             var hilos = bd.productos
-                .Where(p => (p.tienda == "MyProtein" || p.tienda == "Myvitamins") && p.visto >= limite && ahora - p.tcant > 30 * 86400L)
+                .Where(p => (p.tienda == "MyProtein" || p.tienda == "Myvitamins") && p.visto >= limite && ahora - p.tcant > 30 * 86400L && !cortadas.Contains(p.tienda))
                 .GroupBy(p => p.tienda)
                 .Select(g => Task.Factory.StartNew(() => FichasDe(g.Key, g.OrderBy(p => p.tcant).Take(maximo).ToList()), TaskCreationOptions.LongRunning)).ToArray();
             if (hilos.Length == 0) return;
@@ -599,10 +664,12 @@ namespace Ofertones
                 catch (Exception e)
                 {
                     var we = e as WebException;
-                    var hr = we == null ? null : we.Response as HttpWebResponse;
-                    if (hr != null && ((int)hr.StatusCode == 404 || (int)hr.StatusCode == 410)) { p.tcant = Ahora(); continue; }
+                    int codigo = 0;
+                    using (var hr = we == null ? null : we.Response as HttpWebResponse)
+                        if (hr != null) codigo = (int)hr.StatusCode;
+                    if (codigo == 404 || codigo == 410) { lock (candado) p.tcant = Ahora(); continue; }
                     Registrar("AVISO ficha " + p.id + ": " + e.GetBaseException().Message);
-                    if (hr != null && ((int)hr.StatusCode == 429 || (int)hr.StatusCode == 403)) break;
+                    if (codigo == 429 || codigo == 403) break;
                     if (++seguidos >= 3) break;
                 }
             }

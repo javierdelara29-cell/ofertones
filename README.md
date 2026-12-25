@@ -99,8 +99,30 @@ El buscador de las dos secciones entiende palabras sueltas y estas opciones, ter
 | `--max=200` | precio máximo |
 | `--tienda=steam` | una tienda |
 | `--cat=audio` | una categoría |
-| `--kilo` | ordena por precio por kilo |
+| `--stock` | oculta los productos agotados |
+| `--kilo` | ordena por precio por kilo (solo en fitness) |
+| `--cupon` | aplica el precio con cupón de tienda al filtrar y ordenar (solo en fitness) |
+| `--vig` | solo productos vigilados |
 | `--limpiar` | quita todos los filtros |
+
+Los filtros activos se muestran como etiquetas clicables y se sincronizan en la dirección (`#cat=...&orden=...`), así que puedes guardar marcadores o abrir directamente una ficha (`#id=...`). En fitness, al elegir una categoría con varios subtipos (como proteína aislada, suero o caseína) aparecen subfiltros automáticos.
+
+## Productos vigilados y avisos de Windows
+
+Desde cualquier ficha puedes pulsar **Vigilar** y, si quieres, fijar un precio objetivo en euros (si lo dejas vacío, avisa al alcanzar mínimo histórico). Los vigilados se guardan en el navegador y pueden filtrarse con **Solo vigilados**.
+
+Si además quieres recibir notificaciones nativas de Windows cuando bajen en una pasada:
+
+1. Pulsa **Exportar avisos Windows** junto a los filtros para descargar `vigilados.json`.
+2. Guárdalo en `datos\vigilados.json` (tecnología) o `datos\fitness\vigilados.json` (fitness).
+
+## Pruebas
+
+Para validar el motor y los lectores de precios, tamaños y categorías sin hacer peticiones a internet:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File motor\pruebas.ps1
+```
 
 ## Cambiar cosas
 
@@ -110,6 +132,7 @@ En `motor\fuentes.json` (tecnología) y `motor\fitness.json` (fitness) se cambia
 
 ## Carpetas
 
-- `datos\historico.json` y `datos\fitness\historico.json`: todos los precios guardados. Es lo único que no se puede recuperar si se borra; hay una copia de la pasada anterior en `historico.json.bak`.
+- `datos\historico.json` y `datos\fitness\historico.json`: todos los precios guardados. Es lo único que no se puede recuperar si se borra; hay una copia de la pasada anterior en `historico.json.bak` (el motor la usa solo si el principal se daña, y aparta el dañado como `historico.json.danado`). Si no puede leer ninguno de los dos, la pasada se para sin tocarlos y lo apunta en `registro.log`.
+- `datos\estado.js` y `datos\ofertas.js`: versión publicada y datos que lee la web (`estado.js` evita recargar el catálogo entero cuando no ha habido cambios).
 - `datos\registro.log`: qué ha pasado en cada pasada.
-- `motor\`: el recopilador. `web\`: el aspecto de las páginas (`estilo.css` para las dos y `fitness.css` solo para fitness).
+- `motor\`: el recopilador (`Ofertones.cs`, `Fitness.cs`), su caché compilada (`Ofertones.dll`) y las pruebas (`pruebas.ps1`). `web\`: el aspecto y la lógica de las páginas (`estilo.css` para las dos y `fitness.css` solo para fitness).

@@ -1,15 +1,19 @@
-// Pinta los precios que deja el motor y los vuelve a leer cada minuto. Funciona abriendo el HTML con doble clic.
+// Pinta los precios que deja el motor y comprueba novedades cada minuto. Funciona abriendo el HTML con doble clic.
 // Lo que cambia de una pagina a otra (datos, precio por kilo) va en los data- del <body>; el aspecto de fitness, en fitness.css.
 {
   const PAG = { datos: 'datos/ofertas.js', memoria: 'ofertones', ...document.body.dataset };
+  PAG.estado = PAG.datos.replace(/[^/]+$/, 'estado.js');
   const KILO = 'kilo' in PAG;
   const $ = id => document.getElementById(id);
-  const DIA = 86400, TANDA = 48;
-  const VACIO = { texto: '', tienda: '', cat: '', orden: 'mejor', min: false, nota: 0, max: 0 };
+  const DIA = 86400, SEMANA = 7 * DIA, TANDA = 48;
+  const VACIO = { texto: '', tienda: '', cat: '', sub: '', orden: 'mejor', min: false, stock: false, cupon: false, vig: false, nota: 0, max: 0 };
   const quieto = matchMedia('(prefers-reduced-motion: reduce)').matches;
   let datos = null, lista = [], mostradas = TANDA, mediaCat = {}, normalUd = {}, primera = true;
+  let fichaAbierta = '', pendienteId = '', ultimaComprobacion = 0, debTimer = 0;
   const filtro = { ...VACIO };
-  try { Object.assign(filtro, JSON.parse(localStorage.getItem(PAG.memoria) || '{}')); } catch { /* sin memoria */ }
+  let vigilados = {};
+
+  try { vigilados = JSON.parse(localStorage.getItem(PAG.memoria + '-vig') || '{}') || {}; } catch { vigilados = {}; }
 
   // ---------------------------------------------------------------- formatos
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -36,27 +40,111 @@
   const GRUPOS = [
     ['Proteína en polvo', /vegan|vegetal|guisante|soja|arroz/i, 'proteína vegetal'], ['Proteína en polvo', /case[ií]n/i, 'caseína'], ['Proteína en polvo', /beef|vacuno|ternera|huevo|egg/i, 'proteína de carne o huevo'],
     ['Proteína en polvo', /isolat|aislad|\biso|hydro|hidroliz|clear/i, 'proteína aislada'], ['Proteína en polvo', /whey|suero|prote/i, 'proteína de suero'],
-    ['Creatina', /^(?!.*(barrita|gomi|gummi)).*(creapure|creavitalis)/i, 'creatina con sello de pureza'], ['Creatina', /^(?!.*(barrita|gomi|gummi|colágeno)).*creatin/i, 'creatina'],
+    ['Creatina', /^(?!.*(barrita|gomi|gummi|dextros|carbo)).*(creapure|creavitalis)/i, 'creatina con sello de pureza'], ['Creatina', /^(?!.*(barrita|gomi|gummi|colágeno|dextros)).*creatin/i, 'creatina'],
     ['Barritas', /prote|crunch|carb killa|zero|low sugar/i, 'barritas proteicas'], ['Barritas', /./, 'otras barritas'],
     ['Salsas cero', /./, 'salsas cero'], ['Cremas para untar', /cacahuete|peanut/i, 'crema de cacahuete'], ['Avena y harinas', /avena|oat/i, 'avena'],
-    ['Gainers y carbohidratos', /gainer|mass\b|masa/i, 'gainers'], ['Gainers y carbohidratos', /amilopect|amylopect|c[iy]clo ?dex|cyclic|cluster|palatinos/i, 'ciclodextrina y amilopectina'], ['Gainers y carbohidratos', /maltodex|dextros/i, 'dextrosa y maltodextrina']
+    ['Gainers y carbohidratos', /gainer|ganador|mass\b|masa/i, 'gainers'], ['Gainers y carbohidratos', /amilopect|amylopect|c[iy]clo ?dex|cyclic|cluster|palatinos/i, 'ciclodextrina y amilopectina'], ['Gainers y carbohidratos', /maltodex|dextros/i, 'dextrosa y maltodextrina']
   ];
   const familia = p => p.cant > 0 && p.um !== 'ud' && (GRUPOS.find(([c, r]) => c === p.cat && r.test(p.nombre)) || [])[2] || '';
   const UNIDAD = { kg: 'kilo', l: 'litro', ud: 'unidad' };
   const POR = { kg: '€/kg', l: '€/l', ud: '€/ud' };
-  const porUd = p => `${nf(p.pu, 2)} ${POR[p.um]}`;
+  const precioEf = p => (filtro.cupon && p.cupon > 0 && p.cupon < p.precio) ? p.cupon : p.precio;
+  const puEf = p => p.cant > 0 ? precioEf(p) / p.cant : 0;
+  const porUd = (p, v = p.pu) => `${nf(v, 2)} ${POR[p.um]}`;
   const cantidad = p => p.um === 'ud' ? `${nf(p.cant, 0)} uds` : p.cant < 1 ? `${nf(p.cant * 1000, 0)} ${p.um === 'kg' ? 'g' : 'ml'}` : `${nf(p.cant, p.cant % 1 ? 2 : 0)} ${p.um}`;
   const norm = s => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
+  // ---------------------------------------------------------------- estado URL + memoria
+  function leerEstadoInicial() {
+    const raw = location.hash.replace(/^#/, '');
+    if (raw) {
+      const sp = new URLSearchParams(raw);
+      pendienteId = sp.get('id') || '';
+      const tieneFiltros = ['q', 'tienda', 'cat', 'sub', 'orden', 'min', 'stock', 'cupon', 'vig', 'nota', 'max'].some(k => sp.has(k));
+      if (tieneFiltros) {
+        Object.assign(filtro, VACIO, {
+          texto: sp.get('q') || '',
+          tienda: sp.get('tienda') || '',
+          cat: sp.get('cat') || '',
+          sub: sp.get('sub') || '',
+          orden: sp.get('orden') || 'mejor',
+          min: sp.get('min') === '1',
+          stock: sp.get('stock') === '1',
+          cupon: KILO && sp.get('cupon') === '1',
+          vig: sp.get('vig') === '1',
+          nota: Math.min(5, Math.max(0, parseFloat(sp.get('nota') || '0') || 0)),
+          max: Math.max(0, parseFloat(sp.get('max') || '0') || 0)
+        });
+        return;
+      }
+    }
+    try { Object.assign(filtro, VACIO, JSON.parse(localStorage.getItem(PAG.memoria) || '{}')); } catch { /* sin memoria */ }
+    if (!KILO) { filtro.cupon = false; filtro.sub = ''; if (filtro.orden === 'kilo') filtro.orden = 'mejor'; }
+  }
+
+  function escribirHash() {
+    const sp = new URLSearchParams();
+    if (filtro.texto.trim()) sp.set('q', filtro.texto.trim());
+    if (filtro.tienda) sp.set('tienda', filtro.tienda);
+    if (filtro.cat) sp.set('cat', filtro.cat);
+    if (filtro.sub) sp.set('sub', filtro.sub);
+    if (filtro.orden && filtro.orden !== 'mejor') sp.set('orden', filtro.orden);
+    if (filtro.min) sp.set('min', '1');
+    if (filtro.stock) sp.set('stock', '1');
+    if (KILO && filtro.cupon) sp.set('cupon', '1');
+    if (filtro.vig) sp.set('vig', '1');
+    if (filtro.nota) sp.set('nota', String(filtro.nota));
+    if (filtro.max) sp.set('max', String(filtro.max));
+    if (fichaAbierta) sp.set('id', fichaAbierta);
+    const qs = sp.toString();
+    try { history.replaceState(null, '', qs ? '#' + qs : location.pathname + location.search); } catch { /* file:// restringido */ }
+  }
+
+  function guardarVigilados() {
+    try { localStorage.setItem(PAG.memoria + '-vig', JSON.stringify(vigilados)); } catch { /* sin memoria */ }
+    actualizarConteoVigilados();
+  }
+
+  function actualizarConteoVigilados() {
+    const n = Object.keys(vigilados).length;
+    if ($('n-vig')) $('n-vig').textContent = n ? `(${n})` : '';
+    if ($('exp-vig')) $('exp-vig').hidden = !n;
+  }
+
+  function cumpleObjetivo(p) {
+    if (!Object.prototype.hasOwnProperty.call(vigilados, p.id) || p.agotado) return false;
+    const obj = vigilados[p.id];
+    const actual = p.cupon > 0 && p.cupon < p.precio ? p.cupon : p.precio;
+    return obj > 0 ? actual <= obj + 0.004 : p.nivel === 'minimo';
+  }
+
   // ---------------------------------------------------------------- lectura de cada producto
   function analizar(p) {
-    const pts = [...p.w.map(([t, v]) => ({ t, v, copia: true })), ...p.h.map(([t, v]) => ({ t, v }))];
-    if (!pts.length || pts[pts.length - 1].t < p.visto) pts.push({ t: p.visto, v: p.precio });
+    const obs = p.h.map(([t, v]) => ({ t, v, copia: false, fin: false }));
+    if (!obs.length || obs[obs.length - 1].t < p.visto) obs.push({ t: p.visto, v: p.precio, copia: false, fin: true });
+    obs.sort((a, b) => a.t - b.t);
+    const pts = [...p.w.map(([t, v]) => ({ t, v, copia: true })), ...obs];
     pts.sort((a, b) => a.t - b.t);
+
     const min = pts.reduce((a, b) => b.v < a.v ? b : a), max = pts.reduce((a, b) => b.v > a.v ? b : a);
     const dias = (pts[pts.length - 1].t - pts[0].t) / DIA;
-    // Un precio por semana, para que muchos registros seguidos no pesen mas que uno antiguo.
-    const semanas = new Map(pts.map(x => [Math.floor(x.t / (7 * DIA)), x.v]));
+
+    // Un precio por semana: en el seguimiento propio se propaga el precio vigente entre cambios continuos,
+    // para que no haga falta guardar puntos diarios repetidos en historico.json.
+    const semanas = new Map();
+    for (const [t, v] of p.w) semanas.set(Math.floor(t / SEMANA), v);
+    for (let i = 0; i < obs.length; i++) {
+      const a = obs[i], b = obs[i + 1];
+      const w0 = Math.floor(a.t / SEMANA);
+      semanas.set(w0, a.v);
+      if (b) {
+        const continuo = b.fin || Math.abs(b.v - a.v) > 0.004 || (b.t - a.t) < SEMANA;
+        if (continuo) {
+          const w1 = Math.floor(b.t / SEMANA);
+          for (let w = w0 + 1; w < w1; w++) semanas.set(w, a.v);
+        }
+      }
+    }
     const habitual = mediana([...semanas.values()]);
     const fiable = dias >= 21 && semanas.size >= 3;
     const dto = p.refe > p.precio ? (p.refe - p.precio) / p.refe : 0;
@@ -78,17 +166,18 @@
     if (chollo) sello = `−${pct(valor)} ${POR[p.um]}`;
     if (p.agotado) sello = 'agotado';
 
-    // Si su tienda lleva dos pasadas sin responder, ese precio ya no es seguro: no se recomienda ni se compara con el.
-    const viejo = KILO && datos.generado - p.visto > datos.cadaMinutos * 120;
+    // Si su tienda lleva tiempo sin responder, ese precio ya no es seguro: baja en el ranking y se avisa en la tarjeta.
+    const viejo = datos.generado - p.visto > Math.max(datos.cadaMinutos * 120, 6 * 3600);
     // Con pocas opiniones la nota se acerca a la media (4,3): un 5 de una sola persona no gana a un 4,8 de mil.
     const n = p.nval || (p.val ? 30 : 0), pond = p.val ? (n * p.val + 12 * 4.3) / (n + 12) : 0;
     const base = { minimo: 100, cerca: 60, nuevo: 0, normal: 15, caro: -20 }[nivel];
     const puntos = base + ahorro * 120 + (nivel === 'minimo' ? Math.min(15, dias / 30) : 0) + (nivel === 'nuevo' ? Math.min(dto, 0.6) * (KILO ? 8 : p.cat === 'Juegos' ? 25 : 55) + Math.min(valor, 0.65) * 90 : inflado ? 0 : dto * 15)
-      + (nivel === 'nuevo' ? 0 : Math.min(valor, 0.45) * 40) + (pond ? Math.max(-30, Math.min(12, (pond - 4.3) * 30)) : 0) - (p.agotado ? 300 : 0) - (viejo ? 80 : 0) - (KILO && /\bsample\b|\bmuestra\b/i.test(p.nombre) ? 40 : 0);   // una muestra suelta no es un oferton
+      + (nivel === 'nuevo' ? 0 : Math.min(valor, 0.45) * 40) + (pond ? Math.max(-30, Math.min(12, (pond - 4.3) * 30)) : 0) - (p.agotado ? 300 : 0) - (viejo ? 80 : 0) - (KILO && /\bsample\b|\bmuestra\b/i.test(p.nombre) ? 40 : 0);
 
+    // Solo bajadas reales entre observaciones propias (nunca saltos desde una copia antigua de Wayback Machine).
     let cambio = 0, de = 0;
-    for (let i = 1; i < pts.length; i++) if (Math.abs(pts[i].v - pts[i - 1].v) > 0.004) { cambio = pts[i].t; de = pts[i - 1].v; }
-    return { ...p, pts, min, max, habitual, fiable, dto, ahorro, inflado, nivel, sello, chollo, fam, pu, normal, valor, viejo, puntos, pond, cambio, de, buscar: norm(p.nombre + ' ' + p.cat + ' ' + p.tienda) };
+    for (let i = 1; i < obs.length; i++) if (Math.abs(obs[i].v - obs[i - 1].v) > 0.004) { cambio = obs[i].t; de = obs[i - 1].v; }
+    return { ...p, pts, min, max, habitual, fiable, dto, ahorro, inflado, nivel, sello, chollo, fam, pu, normal, valor, viejo, puntos, pond, cambio, de, buscar: norm(p.nombre + ' ' + p.cat + ' ' + p.tienda + ' ' + fam) };
   }
 
   function explicar(p) {
@@ -102,6 +191,7 @@
     else s = `Suele rondar los ${euros(p.habitual)}. Su mínimo fue de ${euros(p.min.v)} el ${fecha(p.min.t)}.`;
     if (p.inflado) s += ` La tienda anuncia un ${pct(p.dto)} de descuento, pero este es su precio de siempre.`;
     if (p.normal && p.valor) s += ` Sale a ${porUd(p)}: un ${pct(Math.abs(p.valor))} ${p.valor > 0 ? 'menos' : 'más'} que lo normal en ${p.fam} (${nf(p.normal, 2)} ${POR[p.um]}).`;
+    if (p.viejo) s += ` Ojo: este precio es de ${hace(p.visto)} porque la tienda no responde en las últimas pasadas.`;
     return s;
   }
 
@@ -111,8 +201,17 @@
     : `<div class="foto sin" aria-hidden="true">${esc(p.cat)}</div>`;
   const tachado = p => p.dto > 0
     ? `<span class="tachado">${p.tipoRef === 'PVPR' ? 'PVPR' : 'antes'} <s>${euros(p.refe)}</s><br><b>−${pct(p.dto)}</b> según la tienda</span>` : '';
-  const porKilo = p => (p.pu ? `<p class="kilo"><b>${porUd(p)}</b> ${cantidad(p)}</p>` : KILO ? '<p class="kilo nada">tamaño sin confirmar</p>' : '')
-    + (p.cupon ? `<p class="kilo"><b>${euros(p.cupon)}</b> con el cupón de la tienda</p>` : '');
+  const porKilo = p => {
+    const usaCupon = filtro.cupon && p.cupon > 0 && p.cupon < p.precio;
+    const lineaKilo = p.pu
+      ? `<p class="kilo"><b>${porUd(p, usaCupon ? puEf(p) : p.pu)}</b> ${usaCupon ? 'con cupón · ' : ''}${cantidad(p)}</p>`
+      : (KILO ? '<p class="kilo nada">tamaño sin confirmar</p>' : '');
+    const lineaCupon = p.cupon ? `<p class="kilo"><b>${euros(p.cupon)}</b> con el cupón de la tienda</p>` : '';
+    const lineaViejo = p.viejo ? `<p class="kilo viejo">precio de ${hace(p.visto)} (tienda sin responder)</p>` : '';
+    const lineaMeta = cumpleObjetivo(p)
+      ? `<p class="kilo meta">★ ${vigilados[p.id] > 0 ? `bajo tu objetivo (${euros(vigilados[p.id])})` : 'vigilado en mínimo histórico'}</p>` : '';
+    return lineaKilo + lineaCupon + lineaViejo + lineaMeta;
+  };
   const estrellas = v => `<span class="estrellas" style="--lleno:${(v / 5 * 100).toFixed(1)}%" aria-hidden="true">★★★★★</span>`;
   const opiniones = n => `${nf(n, 0)} ${n === 1 ? 'opinión' : 'opiniones'}`;
   // Steam da un porcentaje de votos positivos y Metacritic una nota sobre 100: se ensenan tal cual, sin pasarlas a "x/5".
@@ -130,13 +229,17 @@
       <div class="extremos"><span>mín <b>${euros(p.min.v)}</b></span><span>máx <b>${euros(p.max.v)}</b></span></div></div>`;
   }
 
-  const tarjeta = p => `<article class="oferta ${p.nivel}${p.chollo ? ' chollo' : ''}">
-      <p class="tit">${esc(p.tienda)}</p><p class="sello" style="margin:0">${esc(p.sello)}</p>
+  const tarjeta = p => {
+    const enVig = Object.prototype.hasOwnProperty.call(vigilados, p.id);
+    const pMostrar = precioEf(p);
+    return `<article class="oferta ${p.nivel}${p.chollo ? ' chollo' : ''}">
+      <p class="tit">${enVig ? '<span class="marca-vig" title="Producto vigilado">★</span>' : ''}${esc(p.tienda)}</p><p class="sello" style="margin:0">${esc(p.sello)}</p>
       ${foto(p)}
       <h2><button type="button" data-id="${esc(p.id)}">${esc(p.nombre)}</button></h2>
       ${nota(p)}
-      <div class="importe">${etiqueta(p.precio)}${tachado(p)}</div>${porKilo(p)}
+      <div class="importe">${etiqueta(pMostrar)}${tachado(p)}</div>${porKilo(p)}
       ${recorrido(p)}</article>`;
+  };
 
   // ---------------------------------------------------------------- grafico
   function ticks(a, b, n) {
@@ -147,7 +250,15 @@
     return r;
   }
 
+  function desmontarGrafico(raiz) {
+    if (!raiz) return;
+    for (const c of raiz.querySelectorAll('.grafico')) {
+      if (c._ojo) { c._ojo.disconnect(); c._ojo = null; }
+    }
+  }
+
   function grafico(caja, p) {
+    if (caja._ojo) { caja._ojo.disconnect(); caja._ojo = null; }
     caja.innerHTML = `<svg tabindex="0" role="img" aria-label="Precio de ${esc(p.nombre)}: mínimo ${euros(p.min.v)}, máximo ${euros(p.max.v)}, ahora ${euros(p.precio)}. Usa las flechas para recorrerlo."></svg><div class="globo" hidden></div>`;
     const svg = caja.firstElementChild, globo = caja.lastElementChild;
     let sel = -1, px = [];
@@ -200,6 +311,7 @@
     };
     const ir = i => { if (i !== sel) { sel = i; pintar(); } };
     svg.onpointermove = e => {
+      if (!px.length) return;
       const x = e.clientX - svg.getBoundingClientRect().left;
       ir(px.reduce((b, v, i) => Math.abs(v - x) < Math.abs(px[b] - x) ? i : b, 0));
     };
@@ -212,6 +324,7 @@
     };
     const ojo = new ResizeObserver(pintar);
     ojo.observe(svg);
+    caja._ojo = ojo;
   }
 
   // ---------------------------------------------------------------- efectos
@@ -227,7 +340,7 @@
       }));
       x0 += 6;
     }
-    $('logo').innerHTML = `<svg viewBox="0 0 ${x0 * 10 - 6} 74" aria-hidden="true"><path class="sombra" d="${sombra}"/><path class="luz" d="${luz}"/></svg>`;
+    $('logo').innerHTML = `<span class="sr-only">Ofertones</span><svg viewBox="0 0 ${x0 * 10 - 6} 74" aria-hidden="true"><path class="sombra" d="${sombra}"/><path class="luz" d="${luz}"/></svg>`;
   }
 
   // Lluvia de caracteres detras de la cabecera; se para si no se ve o si el sistema pide menos movimiento.
@@ -287,6 +400,7 @@
       <p class="nombre">${esc(p.nombre)}</p>${nota(p)}
       <div class="tirada">${etiqueta(p.precio)}<p class="contra">${p.fiable ? `suele costar <b>${euros(p.habitual)}</b><br>ha llegado a <b>${euros(p.max.v)}</b><br>ahora, <b>−${pct(Math.max(0, p.ahorro))}</b> real` : p.chollo ? `sale a <b>${porUd(p)}</b><br>lo normal en ${esc(p.fam)}<br>es <b>${nf(p.normal, 2)} ${POR[p.um]}</b>` : p.dto ? `${p.tipoRef === 'PVPR' ? 'PVPR' : 'antes'} <b>${euros(p.refe)}</b><br>según la tienda` : ''}</p></div>
       <div class="botones"><a class="boton lleno" href="${enlace(p.url)}" target="_blank" rel="noopener noreferrer">ver en ${esc(p.tienda)}</a><button class="boton" type="button" data-id="${esc(p.id)}">abrir ficha</button></div>`;
+    desmontarGrafico($('senal'));
     if (!p.fiable && p.normal) $('senal').innerHTML = `<h2 class="tit">su ${UNIDAD[p.um]} frente a otros</h2>${comparar(p)}`;
     else {
       $('senal').innerHTML = `<h2 class="tit">su precio desde ${mesAno(p.pts[0].t)}</h2><div class="grafico"></div>`;
@@ -301,15 +415,61 @@
   }
 
   function sincronizar() {
-    $('f-tienda').value = filtro.tienda; $('f-orden').value = filtro.orden; $('f-texto').value = filtro.texto; $('f-min').checked = filtro.min;
-    $('f-nota').value = [...$('f-nota').options].some(o => +o.value === filtro.nota) ? String(filtro.nota) : '0'; $('f-max').value = filtro.max || '';
+    $('f-tienda').value = filtro.tienda;
+    if (![...$('f-orden').options].some(o => o.value === filtro.orden)) filtro.orden = 'mejor';
+    $('f-orden').value = filtro.orden;
+    $('f-texto').value = filtro.texto;
+    $('f-min').checked = filtro.min;
+    if ($('f-stock')) $('f-stock').checked = filtro.stock;
+    if ($('f-cupon')) $('f-cupon').checked = filtro.cupon;
+    if ($('f-vig')) $('f-vig').checked = filtro.vig;
+    $('f-nota').value = [...$('f-nota').options].some(o => +o.value === filtro.nota) ? String(filtro.nota) : '0';
+    $('f-max').value = filtro.max || '';
     for (const x of $('f-cats').children) x.setAttribute('aria-pressed', x.dataset.cat === filtro.cat);
+    pintarSubs();
+    pintarActivos();
+    actualizarConteoVigilados();
+  }
+
+  function pintarSubs() {
+    const caja = $('f-subs');
+    if (!KILO || !caja) return;
+    if (!filtro.cat) { filtro.sub = ''; caja.hidden = true; caja.innerHTML = ''; return; }
+    const porSub = {};
+    for (const p of lista) if (p.cat === filtro.cat && p.fam) porSub[p.fam] = (porSub[p.fam] || 0) + 1;
+    const subs = Object.keys(porSub).sort((a, b) => porSub[b] - porSub[a]);
+    if (subs.length < 2) { filtro.sub = ''; caja.hidden = true; caja.innerHTML = ''; return; }
+    if (filtro.sub && !porSub[filtro.sub]) filtro.sub = '';
+    const totalCat = lista.filter(p => p.cat === filtro.cat).length;
+    caja.hidden = false;
+    caja.innerHTML = [['', `Todo en ${filtro.cat}`, totalCat], ...subs.map(s => [s, s.charAt(0).toUpperCase() + s.slice(1), porSub[s]])]
+      .map(([v, t, n]) => `<button type="button" data-sub="${esc(v)}" aria-pressed="${v === filtro.sub}">${esc(t)}<small>${n}</small></button>`).join('');
+  }
+
+  function pintarActivos() {
+    const caja = $('f-activos');
+    if (!caja) return;
+    const chips = [];
+    const txt = filtro.texto.replace(/--\S*/g, '').trim();
+    if (txt) chips.push(['texto', `«${txt}»`]);
+    if (filtro.tienda) chips.push(['tienda', filtro.tienda]);
+    if (filtro.cat) chips.push(['cat', filtro.cat]);
+    if (filtro.sub) chips.push(['sub', filtro.sub]);
+    if (filtro.nota) chips.push(['nota', `Nota ≥ ${nf(filtro.nota, filtro.nota % 1 ? 1 : 0)}`]);
+    if (filtro.max) chips.push(['max', `Hasta ${euros(filtro.max)}`]);
+    if (filtro.min) chips.push(['min', 'Solo mínimos']);
+    if (filtro.stock) chips.push(['stock', 'Sin agotados']);
+    if (KILO && filtro.cupon) chips.push(['cupon', 'Con cupón']);
+    if (filtro.vig) chips.push(['vig', 'Solo vigilados']);
+    caja.hidden = !chips.length;
+    caja.innerHTML = chips.map(([k, t]) => `<button type="button" data-quitar="${k}">${esc(t)} <span aria-hidden="true">×</span></button>`).join('')
+      + (chips.length > 1 ? '<button type="button" class="todo" data-quitar="todo">Quitar todo</button>' : '');
   }
 
   function pintarFiltros() {
     const porCat = {}, tiendas = {};
     for (const p of lista) { porCat[p.cat] = (porCat[p.cat] || 0) + 1; tiendas[p.tienda] = 1; }
-    if (filtro.cat && !porCat[filtro.cat]) filtro.cat = '';
+    if (filtro.cat && !porCat[filtro.cat]) { filtro.cat = ''; filtro.sub = ''; }
     if (filtro.tienda && !tiendas[filtro.tienda]) filtro.tienda = '';
     const cats = Object.keys(porCat).sort((a, b) => (a === 'Otros') - (b === 'Otros') || porCat[b] - porCat[a]);
     $('f-cats').innerHTML = [['', 'Todo', lista.length], ...cats.map(c => [c, c, porCat[c]])]
@@ -319,23 +479,32 @@
   }
 
   const ordenes = {
-    mejor: (a, b) => b.puntos - a.puntos, valorados: (a, b) => b.pond - a.pond, ahorro: (a, b) => b.ahorro - a.ahorro, tienda: (a, b) => b.dto - a.dto,
-    kilo: (a, b) => !a.pu - !b.pu || (a.um === 'ud') - (b.um === 'ud') || a.pu - b.pu,
-    barato: (a, b) => a.precio - b.precio, caro: (a, b) => b.precio - a.precio, nuevo: (a, b) => b.cambio - a.cambio
+    mejor: (a, b) => b.puntos - a.puntos,
+    valorados: (a, b) => b.pond - a.pond,
+    ahorro: (a, b) => (a.agotado - b.agotado) || (b.ahorro - a.ahorro),
+    tienda: (a, b) => (a.agotado - b.agotado) || (b.dto - a.dto),
+    kilo: (a, b) => (a.agotado - b.agotado) || (!a.pu - !b.pu) || ((a.um === 'ud') - (b.um === 'ud')) || (puEf(a) - puEf(b)),
+    barato: (a, b) => (a.agotado - b.agotado) || (precioEf(a) - precioEf(b)),
+    caro: (a, b) => (a.agotado - b.agotado) || (precioEf(b) - precioEf(a)),
+    nuevo: (a, b) => b.cambio - a.cambio
   };
 
   function pintarLista() {
     const palabras = norm(filtro.texto.replace(/--\S*/g, '')).split(/\s+/).filter(Boolean);
-    const hallados = lista.filter(p => (!filtro.cat || p.cat === filtro.cat) && (!filtro.tienda || p.tienda === filtro.tienda)
-      && (!filtro.min || p.nivel === 'minimo') && (!filtro.nota || p.val >= filtro.nota) && (!filtro.max || p.precio <= filtro.max)
+    const hallados = lista.filter(p => (!filtro.cat || p.cat === filtro.cat) && (!filtro.sub || p.fam === filtro.sub)
+      && (!filtro.tienda || p.tienda === filtro.tienda) && (!filtro.min || p.nivel === 'minimo')
+      && (!filtro.stock || !p.agotado) && (!filtro.vig || Object.prototype.hasOwnProperty.call(vigilados, p.id))
+      && (!filtro.nota || p.val >= filtro.nota) && (!filtro.max || precioEf(p) <= filtro.max)
       && palabras.every(w => p.buscar.includes(w))).sort(ordenes[filtro.orden] || ordenes.mejor);
     const n = hallados.length, enMin = hallados.filter(p => p.nivel === 'minimo').length;
     $('cuenta').textContent = n ? `${nf(n, 0)} ${n === 1 ? 'resultado' : 'resultados'}${enMin && !filtro.min ? `, ${enMin} en su mínimo histórico` : ''}` : '';
     $('rejilla').innerHTML = n ? hallados.slice(0, mostradas).map(tarjeta).join('')
-      : `<div class="vacio"><h2>0 resultados</h2><p>${filtro.min ? 'Ninguno de estos productos está ahora en su mínimo histórico. Quita esa casilla para ver el resto.' : 'Prueba con menos palabras o quita algún filtro.'}</p><button class="boton" type="button" id="limpiar">quitar filtros</button></div>`;
+      : `<div class="vacio"><h2>0 resultados</h2><p>${filtro.vig ? 'No tienes productos vigilados que cumplan estos filtros. Abre cualquier ficha y pulsa «Vigilar».' : filtro.min ? 'Ninguno de estos productos está ahora en su mínimo histórico. Quita esa casilla para ver el resto.' : 'Prueba con menos palabras o quita algún filtro.'}</p><button class="boton" type="button" id="limpiar">quitar filtros</button></div>`;
     $('mas').hidden = n <= mostradas;
     $('mas').textContent = `ver ${Math.min(TANDA, n - mostradas)} más`;
+    pintarActivos();
     try { localStorage.setItem(PAG.memoria, JSON.stringify(filtro)); } catch { /* sin memoria */ }
+    escribirHash();
   }
 
   function pintarPie() {
@@ -367,6 +536,10 @@
   function abrir(id) {
     const p = lista.find(x => x.id === id), v = $('ficha');
     if (!p) return;
+    desmontarGrafico(v);
+    fichaAbierta = p.id;
+    const enVig = Object.prototype.hasOwnProperty.call(vigilados, p.id);
+    const obj = enVig ? vigilados[p.id] : 0;
     v.className = 'ficha ' + p.nivel;
     v.innerHTML = `<div class="barra-v"><span>${esc(p.tienda)} / ${esc(p.cat)} / ${esc(p.sello)}</span><button class="cerrar" type="button">cerrar</button></div>
       <div class="dentro">
@@ -384,17 +557,39 @@
       ${p.normal ? `<section class="panel frente"><h3 class="tit">su ${UNIDAD[p.um]} frente a otros</h3>${comparar(p)}</section>` : ''}
       <details><summary>${p.pts.length > 1 ? `Ver los ${p.pts.length} precios registrados` : 'Ver el único precio registrado'}</summary><div class="rueda"><table><thead><tr><th>Fecha</th><th>Precio</th><th>Origen</th></tr></thead>
         <tbody>${[...p.pts].reverse().map(q => `<tr><td>${fechaHora(q.t)}</td><td>${euros(q.v)}</td><td>${q.copia ? 'copia antigua' : 'seguimiento'}</td></tr>`).join('')}</tbody></table></div></details>
-      <div class="botones"><a class="boton lleno" href="${enlace(p.url)}" target="_blank" rel="noopener noreferrer">ver en ${esc(p.tienda)}</a></div></div>`;
+      <div class="botones">
+        <a class="boton lleno" href="${enlace(p.url)}" target="_blank" rel="noopener noreferrer">ver en ${esc(p.tienda)}</a>
+        <div class="vigilar">
+          <button class="boton" type="button" data-vig-toggle="${esc(p.id)}">${enVig ? '★ Vigilado' : '☆ Vigilar'}</button>
+          <label>Avisar si baja de <input id="vig-obj" data-vig-id="${esc(p.id)}" type="number" min="0" step="0.5" inputmode="decimal" placeholder="mínimo" value="${enVig && obj > 0 ? obj : ''}"></label>
+        </div>
+      </div></div>`;
     if (!v.open) v.showModal();
     v.scrollTop = 0;
     if (dibujable(p)) grafico(v.querySelector('.grafico'), p);
+    escribirHash();
+  }
+
+  function exportarVigilados() {
+    const blob = new Blob([JSON.stringify(vigilados, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'vigilados.json';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    avisar(`Descargado vigilados.json: guárdalo en ${KILO ? 'datos\\fitness\\' : 'datos\\'} para recibir avisos de Windows.`);
   }
 
   // ---------------------------------------------------------------- datos
   function avisar(txt) {
     $('aviso').textContent = txt; $('aviso').hidden = false;
-    clearTimeout(avisar.t); avisar.t = setTimeout(() => { $('aviso').hidden = true; }, 5000);
+    clearTimeout(avisar.t); avisar.t = setTimeout(() => { $('aviso').hidden = true; }, 5500);
   }
+
+  window.recibirEstado = pub => {
+    if (!datos || pub !== datos.publicado) cargar();
+    else pintarEstado();
+  };
 
   window.recibirOfertas = d => {
     if (datos && d.publicado === datos.publicado) return pintarEstado();
@@ -415,6 +610,10 @@
     for (const p of lista) if (p.val && p.nval >= 5) (grupos[p.cat] ||= []).push(p.val);
     mediaCat = Object.fromEntries(Object.entries(grupos).filter(([, v]) => v.length >= 5).map(([c, v]) => [c, v.reduce((a, b) => a + b) / v.length]));
     pintarCabecera(); pintarFiltros(); pintarLista(); pintarPie(); pintarEstado();
+    if (pendienteId) {
+      const id = pendienteId; pendienteId = '';
+      abrir(id);
+    }
     if (nuevos) {
       const bajan = d.productos.filter(p => antes.has(p.id) && p.precio < antes.get(p.id) - 0.004).length;
       avisar(bajan ? `Precios renovados: ${bajan} ${bajan === 1 ? 'ha bajado' : 'han bajado'}` : 'Precios renovados, sin bajadas nuevas');
@@ -422,8 +621,9 @@
   };
 
   function cargar() {
+    ultimaComprobacion = Date.now();
     const s = document.createElement('script');
-    s.src = PAG.datos + '?t=' + Date.now();
+    s.src = PAG.datos + '?t=' + ultimaComprobacion;
     s.onload = () => s.remove();
     s.onerror = () => {
       s.remove();
@@ -435,46 +635,122 @@
     document.head.append(s);
   }
 
-  // ---------------------------------------------------------------- linea de comandos: --min --nota=4 --max=200 --tienda=steam --cat=audio --kilo --limpiar
-  function ejecutar(texto) {
+  // Comprueba primero estado.js (~50 bytes) para no recargar ofertas.js (4 MB) cuando no ha cambiado nada.
+  function comprobar() {
+    if (document.hidden) return;
+    if (!datos) return cargar();
+    ultimaComprobacion = Date.now();
+    const s = document.createElement('script');
+    s.src = PAG.estado + '?t=' + ultimaComprobacion;
+    s.onload = () => s.remove();
+    s.onerror = () => { s.remove(); cargar(); };   // compatibilidad si todavia no existe estado.js
+    document.head.append(s);
+  }
+
+  // ---------------------------------------------------------------- linea de comandos
+  function ejecutar(texto, inmediato) {
     const buscarEn = (vals, v) => vals.find(x => norm(x).startsWith(norm(v))) || '';
     const num = v => parseFloat(String(v).replace(',', '.')) || 0;
     const ops = {
-      min: () => { filtro.min = true; }, nota: v => { filtro.nota = Math.min(5, num(v)); }, max: v => { filtro.max = num(v); }, kilo: () => { filtro.orden = 'kilo'; },
-      tienda: v => { filtro.tienda = buscarEn([...new Set(lista.map(p => p.tienda))], v); }, cat: v => { filtro.cat = buscarEn([...new Set(lista.map(p => p.cat))], v); },
+      min: () => { filtro.min = true; },
+      stock: () => { filtro.stock = true; },
+      vig: () => { filtro.vig = true; },
+      nota: v => { filtro.nota = Math.min(5, num(v)); },
+      max: v => { filtro.max = num(v); },
+      tienda: v => { filtro.tienda = buscarEn([...new Set(lista.map(p => p.tienda))], v); },
+      cat: v => { filtro.cat = buscarEn([...new Set(lista.map(p => p.cat))], v); filtro.sub = ''; },
       limpiar: () => { Object.assign(filtro, VACIO); texto = ''; }
     };
+    if (KILO) {
+      ops.kilo = () => { filtro.orden = 'kilo'; };
+      ops.cupon = () => { filtro.cupon = true; };
+    }
     let hubo = false;
     texto = texto.replace(/--([a-z]+)(?:=("[^"]*"|\S*))?\s/gi, (todo, op, v) => {
-      if (!ops[op.toLowerCase()]) return todo;
-      hubo = true; ops[op.toLowerCase()]((v || '').replace(/"/g, ''));
+      const fn = ops[op.toLowerCase()];
+      if (!fn) return todo;
+      hubo = true; fn((v || '').replace(/"/g, ''));
       return '';
     });
     filtro.texto = hubo && !texto.trim() ? '' : texto;
     if (hubo) sincronizar();
+    if (hubo || inmediato) cambiar();
+    else cambiarDiferido();
+  }
+
+  function quitarFiltro(clave) {
+    if (clave === 'todo') Object.assign(filtro, VACIO);
+    else if (clave === 'cat') { filtro.cat = ''; filtro.sub = ''; }
+    else if (clave in VACIO) filtro[clave] = VACIO[clave];
+    sincronizar();
     cambiar();
   }
 
   // ---------------------------------------------------------------- eventos
-  const cambiar = () => { mostradas = TANDA; pintarLista(); };
-  $('filtros').onsubmit = e => { e.preventDefault(); ejecutar($('f-texto').value + ' '); };
-  $('f-texto').oninput = e => ejecutar(e.target.value);
+  const cambiar = () => { clearTimeout(debTimer); mostradas = TANDA; pintarLista(); };
+  const cambiarDiferido = () => { clearTimeout(debTimer); debTimer = setTimeout(cambiar, 130); };
+
+  $('filtros').onsubmit = e => { e.preventDefault(); ejecutar($('f-texto').value + ' ', true); };
+  $('f-texto').oninput = e => ejecutar(e.target.value, false);
   $('f-tienda').onchange = e => { filtro.tienda = e.target.value; cambiar(); };
   $('f-orden').onchange = e => { filtro.orden = e.target.value; cambiar(); };
   $('f-nota').onchange = e => { filtro.nota = +e.target.value; cambiar(); };
-  $('f-max').oninput = e => { filtro.max = +e.target.value || 0; cambiar(); };
+  $('f-max').oninput = e => { filtro.max = +e.target.value || 0; cambiarDiferido(); };
   $('f-min').onchange = e => { filtro.min = e.target.checked; cambiar(); };
+  if ($('f-stock')) $('f-stock').onchange = e => { filtro.stock = e.target.checked; cambiar(); };
+  if ($('f-cupon')) $('f-cupon').onchange = e => { filtro.cupon = e.target.checked; cambiar(); };
+  if ($('f-vig')) $('f-vig').onchange = e => { filtro.vig = e.target.checked; cambiar(); };
+  if ($('exp-vig')) $('exp-vig').onclick = exportarVigilados;
   $('mas').onclick = () => { mostradas += TANDA; pintarLista(); };
+
+  $('ficha').addEventListener('close', () => {
+    desmontarGrafico($('ficha'));
+    fichaAbierta = '';
+    escribirHash();
+  });
+
+  $('ficha').addEventListener('input', e => {
+    if (e.target.id !== 'vig-obj') return;
+    const id = e.target.dataset.vigId;
+    const val = Math.max(0, parseFloat(e.target.value) || 0);
+    vigilados[id] = val;
+    const btn = $('ficha').querySelector('[data-vig-toggle]');
+    if (btn) btn.textContent = '★ Vigilado';
+    guardarVigilados();
+    pintarLista();
+  });
+
   document.addEventListener('click', e => {
-    const b = e.target.closest('[data-id], [data-op], [data-cat], .cerrar, #limpiar');
-    if (e.target === $('ficha')) return $('ficha').close();
+    if (e.target === $('ficha')) {
+      const r = $('ficha').getBoundingClientRect();
+      if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) $('ficha').close();
+      return;
+    }
+    const b = e.target.closest('[data-id], [data-op], [data-cat], [data-sub], [data-quitar], [data-vig-toggle], .cerrar, #limpiar');
     if (!b) return;
     if (b.dataset.id) abrir(b.dataset.id);
-    else if (b.dataset.op) ejecutar($('f-texto').value.trimEnd() + ' ' + b.dataset.op);
-    else if (b.id === 'limpiar') ejecutar('--limpiar ');
+    else if (b.dataset.op) ejecutar($('f-texto').value.trimEnd() + ' ' + b.dataset.op, true);
+    else if (b.dataset.quitar) quitarFiltro(b.dataset.quitar);
+    else if (b.dataset.vigToggle) {
+      const id = b.dataset.vigToggle;
+      if (Object.prototype.hasOwnProperty.call(vigilados, id)) {
+        delete vigilados[id];
+        b.textContent = '☆ Vigilar';
+        const inp = $('vig-obj'); if (inp) inp.value = '';
+      } else {
+        const inp = $('vig-obj');
+        vigilados[id] = inp ? Math.max(0, parseFloat(inp.value) || 0) : 0;
+        b.textContent = '★ Vigilado';
+      }
+      guardarVigilados();
+      pintarLista();
+    }
+    else if (b.id === 'limpiar') ejecutar('--limpiar ', true);
     else if (b.className === 'cerrar') $('ficha').close();
-    else if (b.closest('#f-cats')) { filtro.cat = b.dataset.cat; sincronizar(); cambiar(); }
+    else if (b.closest('#f-cats')) { filtro.cat = b.dataset.cat; filtro.sub = ''; sincronizar(); cambiar(); }
+    else if (b.closest('#f-subs')) { filtro.sub = b.dataset.sub; sincronizar(); cambiar(); }
   });
+
   document.addEventListener('keydown', e => {
     if (e.key === '/' && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName) && !$('ficha').open) { e.preventDefault(); $('f-texto').focus(); }
   });
@@ -482,9 +758,24 @@
     const i = e.target;
     if (i.tagName === 'IMG' && i.dataset.cat) { const c = i.parentElement; c.className = 'foto sin'; c.textContent = i.dataset.cat; }
   }, true);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) {
+      pintarEstado();
+      if (Date.now() - ultimaComprobacion >= 60000) comprobar();
+    }
+  });
+  window.addEventListener('hashchange', () => {
+    leerEstadoInicial();
+    if (!datos) return;
+    sincronizar();
+    pintarLista();
+    if (pendienteId) { const id = pendienteId; pendienteId = ''; abrir(id); }
+    else if ($('ficha').open) $('ficha').close();
+  });
 
+  leerEstadoInicial();
   if ($('lluvia')) { pintarLogo(); lluvia(); }   // solo en tecnologia
   cargar();
-  setInterval(cargar, 60000);
-  setInterval(pintarEstado, 30000);
+  setInterval(comprobar, 60000);
+  setInterval(() => { if (!document.hidden) pintarEstado(); }, 30000);
 }

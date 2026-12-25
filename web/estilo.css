@@ -23,6 +23,7 @@ button, input, select { font: inherit; color: inherit; border-radius: 0; }
 a { color: inherit; }
 ::selection { background: var(--verde); color: var(--fondo); }
 :focus-visible { outline: 2px solid var(--ambar); outline-offset: 2px; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 .ancho { max-width: 1360px; margin-inline: auto; padding-inline: max(3vw, 16px); }
 
 /* ---------- panel con el titulo metido en el borde ---------- */
@@ -112,19 +113,33 @@ a { color: inherit; }
 .ayuda button { min-height: 32px; padding: 0 4px; border: 0; background: transparent; color: var(--verde); cursor: pointer; }
 .ayuda button:hover { background: var(--verde); color: var(--fondo); }
 kbd { font: inherit; padding: 1px 7px; border: 1px solid var(--raya); color: var(--texto); }
-.fila { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) auto; gap: 14px; align-items: end; }
+.fila { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; align-items: end; }
 .fila label { font-size: 14px; color: var(--texto-2); }
 .fila select, .fila input[type=number] { display: block; width: 100%; height: 44px; margin-top: 4px; padding: 0 12px; font-size: 16px; border: 1px solid var(--raya); background: var(--panel); color: var(--texto); }
 .fila select:hover, .fila input[type=number]:hover { border-color: var(--verde); }
 .fila option { background: var(--panel); }
-.casilla { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
-.casilla input { width: 20px; height: 20px; margin: 0; flex: none; accent-color: var(--verde); }
+.casillas { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 22px; margin-top: 12px; }
+.casilla { display: inline-flex; align-items: center; gap: 9px; min-height: 38px; cursor: pointer; font-size: 14px; }
+.casilla input { width: 19px; height: 19px; margin: 0; flex: none; accent-color: var(--verde); }
 .casilla span { color: var(--texto); }
-.cats { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+.casilla small { color: var(--verde); font-weight: 700; }
+.enlace-btn { min-height: 34px; padding: 0 10px; border: 1px dashed var(--raya); background: transparent; color: var(--texto-2); font-size: 13px; cursor: pointer; }
+.enlace-btn:hover { border-color: var(--verde); color: var(--verde); }
+.enlace-btn[hidden] { display: none; }
+.cats { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.cats[hidden] { display: none; }
+.cats.subs { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--raya); }
+.cats.subs button { min-height: 32px; padding: 0 10px; font-size: 13px; }
 .cats button { min-height: 38px; padding: 0 12px; border: 1px solid var(--raya); background: transparent; font-size: 14px; cursor: pointer; }
 .cats button:hover { border-color: var(--verde); }
 .cats button[aria-pressed=true] { background: var(--verde); border-color: var(--verde); color: var(--fondo); font-weight: 700; }
 .cats small { font-size: 13px; opacity: .75; margin-left: 7px; }
+.activos { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; font-size: 13px; }
+.activos[hidden] { display: none; }
+.activos button { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 0 10px; border: 1px solid var(--verde); background: var(--panel-2); color: var(--texto); cursor: pointer; }
+.activos button:hover { background: var(--verde); color: var(--fondo); }
+.activos button.todo { border-color: var(--raya); color: var(--texto-2); }
+.activos button.todo:hover { border-color: var(--rojo); background: var(--rojo); color: var(--fondo); }
 .cuenta { margin: 22px 0 26px; color: var(--texto-2); }
 .cuenta::before { content: "> "; color: var(--verde); }
 .cuenta:empty::before { content: none; }
@@ -162,6 +177,13 @@ kbd { font: inherit; padding: 1px 7px; border: 1px solid var(--raya); color: var
 .kilo + .kilo { margin-top: 2px; }
 .kilo b { font-size: 15px; color: var(--texto); }
 .kilo.nada { color: var(--apagado); }
+.kilo.viejo { color: var(--ambar); }
+.kilo.meta { color: var(--verde); font-weight: 700; }
+.oferta .marca-vig { color: var(--ambar); margin-right: 4px; }
+.vigilar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.vigilar label { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; color: var(--texto-2); }
+.vigilar input { width: 120px; height: 44px; padding: 0 10px; border: 1px solid var(--raya); background: var(--panel-2); color: var(--texto); font-size: 15px; }
+.vigilar input:focus { border-color: var(--verde); }
 .chollo .kilo:first-of-type b, .chollo .sello { color: var(--ambar); }
 .chollo .sello { font-weight: 700; }
 .tachado { font-size: 13px; line-height: 1.4; color: var(--texto-2); }
@@ -256,7 +278,6 @@ kbd { font: inherit; padding: 1px 7px; border: 1px solid var(--raya); color: var
 @media (max-width: 980px) {
   .paneles { grid-template-columns: minmax(0, 1fr); grid-template-areas: "obj" "sen" "reg"; }
   .fila { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .casilla { grid-column: 1 / -1; }
 }
 @media (max-width: 620px) {
   .cats { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 8px; scrollbar-width: thin; }

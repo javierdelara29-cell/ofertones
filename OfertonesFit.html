@@ -51,6 +51,7 @@
       <button type="button" data-op="--nota=4,5 ">Nota de 4,5 o más</button>
       <button type="button" data-op="--max=30 ">Hasta 30 €</button>
       <button type="button" data-op="--tienda=myprotein ">MyProtein</button>
+      <button type="button" data-op="--stock ">Solo con stock</button>
       <button type="button" data-op="--limpiar ">Quitar filtros</button>
       <span class="tecla">La tecla <kbd>/</kbd> te lleva al buscador.</span></p>
     <div class="fila">
@@ -67,9 +68,17 @@
         <option value="barato">Precio: de menor a mayor</option>
         <option value="caro">Precio: de mayor a menor</option>
         <option value="nuevo">Cambio de precio más reciente</option></select></label>
+    </div>
+    <div class="casillas">
       <label class="casilla"><input id="f-min" type="checkbox"><span>Solo en su mínimo histórico</span></label>
+      <label class="casilla"><input id="f-stock" type="checkbox"><span>Ocultar agotados</span></label>
+      <label class="casilla"><input id="f-cupon" type="checkbox"><span>Contar cupón de tienda</span></label>
+      <label class="casilla"><input id="f-vig" type="checkbox"><span>Solo vigilados <small id="n-vig"></small></span></label>
+      <button id="exp-vig" class="enlace-btn" type="button" hidden>Exportar avisos Windows</button>
     </div>
     <div id="f-cats" class="cats" role="group" aria-label="Categoría"></div>
+    <div id="f-subs" class="cats subs" role="group" aria-label="Subtipo" hidden></div>
+    <div id="f-activos" class="activos" aria-label="Filtros activos" hidden></div>
   </form>
 
   <p id="cuenta" class="cuenta" aria-live="polite"></p>
@@ -89,7 +98,7 @@
   </div>
 </footer>
 
-<dialog id="ficha" class="ficha" aria-labelledby="ficha-nombre"></dialog>
+<dialog id="ficha" class="ficha" closedby="any" aria-labelledby="ficha-nombre"></dialog>
 <div id="aviso" class="aviso" role="status" hidden></div>
 
 <script src="web/app.js"></script>

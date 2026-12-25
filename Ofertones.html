@@ -18,7 +18,7 @@
   <canvas id="lluvia" aria-hidden="true"></canvas>
   <div class="ancho">
     <div class="tope">
-      <div class="marca"><h1 id="logo" class="logo" aria-label="Ofertones"></h1>
+      <div class="marca"><h1 id="logo" class="logo"><span class="sr-only">Ofertones</span></h1>
       <nav class="secciones" aria-label="Secciones"><a href="Ofertones.html" aria-current="page">tecnología</a><a href="OfertonesFit.html">fitness</a></nav></div>
       <p id="estado" class="estado" role="status">conectando con los datos…</p>
     </div>
@@ -40,6 +40,7 @@
       <button type="button" data-op="--nota=4,5 ">--nota=4,5</button>
       <button type="button" data-op="--max=200 ">--max=200</button>
       <button type="button" data-op="--tienda=steam ">--tienda=steam</button>
+      <button type="button" data-op="--stock ">--stock</button>
       <button type="button" data-op="--limpiar ">--limpiar</button>
       <span class="tecla">La tecla <kbd>/</kbd> te trae aquí.</span></p>
     <div class="fila">
@@ -55,9 +56,15 @@
         <option value="barato">Precio: de menor a mayor</option>
         <option value="caro">Precio: de mayor a menor</option>
         <option value="nuevo">Cambio de precio más reciente</option></select></label>
+    </div>
+    <div class="casillas">
       <label class="casilla"><input id="f-min" type="checkbox"><span>Solo en su mínimo histórico</span></label>
+      <label class="casilla"><input id="f-stock" type="checkbox"><span>Ocultar agotados</span></label>
+      <label class="casilla"><input id="f-vig" type="checkbox"><span>Solo vigilados <small id="n-vig"></small></span></label>
+      <button id="exp-vig" class="enlace-btn" type="button" hidden>exportar avisos Windows</button>
     </div>
     <div id="f-cats" class="cats" role="group" aria-label="Categoría"></div>
+    <div id="f-activos" class="activos" aria-label="Filtros activos" hidden></div>
   </form>
 
   <p id="cuenta" class="cuenta" aria-live="polite"></p>
@@ -75,7 +82,7 @@
   </div>
 </footer>
 
-<dialog id="ficha" class="ficha" aria-labelledby="ficha-nombre"></dialog>
+<dialog id="ficha" class="ficha" closedby="any" aria-labelledby="ficha-nombre"></dialog>
 <div id="aviso" class="aviso" role="status" hidden></div>
 
 <script src="web/app.js"></script>

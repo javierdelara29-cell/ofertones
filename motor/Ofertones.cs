@@ -34,6 +34,7 @@ namespace Ofertones
         public string fval, dval;    // de donde sale y, si no va en estrellas, como lo dice la fuente
         public long tval;            // cuando se miro
         public bool archivado;       // ya se busco su pasado en Wayback Machine
+        public int intentos;         // veces que archive.org ha fallado al buscarlo
         // Solo en fitness:
         public double cant;          // cuanto trae, en la unidad de um (0 = no se sabe)
         public string um;            // kg, l o ud (capsulas, sobres...)
@@ -42,6 +43,7 @@ namespace Ofertones
         public string skus;          // variantes del mismo tamano, para leer copias antiguas
         public double cupon;         // precio con el cupon que anuncia la tienda
         [ScriptIgnore] public string pista;   // descripcion corta, solo para clasificar
+        [ScriptIgnore] public bool sinMedir;  // trae un tamano, pero no vale: ni heredar el del titulo ni conservar el guardado
         public List<Punto> h = new List<Punto>();   // observado por esta herramienta
         public List<Punto> w = new List<Punto>();   // copias antiguas de la ficha
     }
@@ -60,6 +62,7 @@ namespace Ofertones
         public long listadosNota;   // ultima vez que se leyeron los listados de valoraciones
         public List<EstadoTienda> tiendas = new List<EstadoTienda>();
         public Dictionary<string, long> copiasDe = new Dictionary<string, long>();   // cuando se pidio la lista de copias de cada tienda
+        public Dictionary<string, double> notificados = new Dictionary<string, double>();   // ultimo precio avisado por id
         public long generado;
     }
 
@@ -68,6 +71,7 @@ namespace Ofertones
         public string tienda, categoria, url;
         public string serie;         // paginas del mismo listado
         public int pagina;
+        public int prioridad;        // posicion del listado entre los de su tienda
     }
 
     public partial class Motor
@@ -81,15 +85,27 @@ namespace Ofertones
         readonly Dictionary<string, int> pausas = new Dictionary<string, int>();   // tiendas que piden ir mas despacio
         readonly List<Tarea> tareas = new List<Tarea>();
         readonly List<string> listadosNota = new List<string>();
-        readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue, RecursionLimit = 200 };
+        [ThreadStatic] static JavaScriptSerializer jsonHilo;
+        static JavaScriptSerializer json
+        {
+            get
+            {
+                if (jsonHilo == null) jsonHilo = new JavaScriptSerializer { MaxJsonLength = int.MaxValue, RecursionLimit = 200 };
+                return jsonHilo;
+            }
+        }
         readonly object candado = new object();
         Base bd;
         Dictionary<string, Producto> indice;
+        bool copiaHecha;
+        readonly HashSet<string> cortadas = new HashSet<string>();   // tiendas que en esta pasada han pedido parar
+
+        public string ArchivoParar { get; set; }
 
         public Motor(string rutaFuentes, string dirDatos)
         {
-            ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
-            ServicePointManager.DefaultConnectionLimit = 8;
+            ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+            ServicePointManager.DefaultConnectionLimit = 16;
             this.dirDatos = dirDatos;
             Directory.CreateDirectory(dirDatos);
 
@@ -100,51 +116,130 @@ namespace Ofertones
             fitness = cfg.ContainsKey("tema") && (string)cfg["tema"] == "fitness";
             if (cfg.ContainsKey("pausas"))
                 foreach (var x in (Dictionary<string, object>)cfg["pausas"]) pausas[x.Key] = Convert.ToInt32(x.Value);
+            // La prioridad se cuenta dentro de cada tienda, como el orden ya guardado en el historico, y es la misma en todas
+            // las paginas de un listado: asi un producto que cambia de pagina sigue recibiendo su categoria.
+            var leidas = new Dictionary<string, int>();
             foreach (Dictionary<string, object> f in (IEnumerable)cfg["fuentes"])
             {
-                int paginas = Convert.ToInt32(f["paginas"]);
+                string tienda = (string)f["tienda"], serie = (string)f["url"];
+                int paginas = Convert.ToInt32(f["paginas"]), prioridad;
+                leidas.TryGetValue(tienda, out prioridad);
                 for (int p = 1; p <= paginas; p++)
                 {
-                    string serie = (string)f["url"];
-                    string u = p == 1 ? Regex.Replace(serie, @"[?&]\w+=\{p\}", "") : serie.Replace("{p}", p.ToString());
-                    tareas.Add(new Tarea { tienda = (string)f["tienda"], categoria = (string)f["categoria"], url = u, serie = serie, pagina = p });
+                    string u = p == 1 ? QuitarParametroPagina(serie) : serie.Replace("{p}", p.ToString());
+                    tareas.Add(new Tarea { tienda = tienda, categoria = (string)f["categoria"], url = u, serie = serie, pagina = p, prioridad = prioridad });
                 }
+                leidas[tienda] = prioridad + paginas;
             }
             if (cfg.ContainsKey("valoracionesAlternate"))
                 foreach (string u in (IEnumerable)cfg["valoracionesAlternate"]) listadosNota.Add(u);
             Cargar();
         }
 
+        public static string QuitarParametroPagina(string serie)
+        {
+            string u = Regex.Replace(serie, @"([?&])\w+=\{p\}(&?)", m =>
+            {
+                if (m.Groups[1].Value == "?" && m.Groups[2].Value == "&") return "?";
+                return m.Groups[2].Value;
+            });
+            return u.TrimEnd('?', '&');
+        }
+
         // ---------------------------------------------------------------- almacen
 
         string RutaBase { get { return Path.Combine(dirDatos, "historico.json"); } }
 
+        // null = se abre, pero el contenido esta danado. Si no se deja abrir (otro programa lo tiene cogido), lanza la
+        // excepcion: ese archivo puede estar perfecto y no hay que darlo por perdido.
+        static Base LeerBaseArchivo(string ruta)
+        {
+            string texto;
+            for (int intento = 1; ; intento++)
+            {
+                try { texto = File.ReadAllText(ruta, Encoding.UTF8); break; }
+                catch (IOException) { if (intento >= 6) throw; Thread.Sleep(250 * intento); }
+            }
+            Base b;
+            try { b = json.Deserialize<Base>(texto); }
+            catch (OutOfMemoryException) { throw; }
+            catch (Exception) { return null; }
+            if (b == null) return null;
+            if (b.productos == null) b.productos = new List<Producto>();
+            if (b.tiendas == null) b.tiendas = new List<EstadoTienda>();
+            if (b.copiasDe == null) b.copiasDe = new Dictionary<string, long>();
+            if (b.notificados == null) b.notificados = new Dictionary<string, double>();
+            return b;
+        }
+
+        // El historico no se puede volver a conseguir: solo se empieza de cero si nunca lo ha habido. Si lo hay y no se
+        // puede leer, ni el ni su copia, la pasada se para aqui sin tocar ningun archivo.
         void Cargar()
         {
-            bd = File.Exists(RutaBase)
-                ? json.Deserialize<Base>(File.ReadAllText(RutaBase, Encoding.UTF8))
-                : new Base();
-            indice = bd.productos.ToDictionary(p => p.id);
+            string copia = RutaBase + ".bak";
+            bool hay = File.Exists(RutaBase), hayCopia = File.Exists(copia);
+            if (!hay && !hayCopia) bd = new Base();
+            else
+            {
+                try
+                {
+                    if (hay) bd = LeerBaseArchivo(RutaBase);
+                    if (bd == null && hayCopia)
+                    {
+                        bd = LeerBaseArchivo(copia);
+                        if (bd != null)
+                        {
+                            // El danado se aparta por si se pudiera salvar algo, y la copia buena pasa a ser el principal.
+                            if (hay) File.Copy(RutaBase, RutaBase + ".danado", true);
+                            EscribirSeguro(RutaBase, File.ReadAllText(copia, Encoding.UTF8), false);
+                            Registrar("AVISO: historico.json " + (hay ? "danado" : "no estaba") + "; recuperado de historico.json.bak");
+                        }
+                    }
+                    if (bd == null) throw new InvalidDataException("historico.json y su copia estan danados");
+                }
+                catch (Exception e)
+                {
+                    Registrar("ERROR: no se puede leer el historico y la pasada se para sin tocarlo: " + e.Message);
+                    throw;
+                }
+            }
+            ReconstruirIndice();
+        }
+
+        void ReconstruirIndice()
+        {
+            indice = new Dictionary<string, Producto>(bd.productos.Count);
+            foreach (var p in bd.productos)
+                if (!string.IsNullOrEmpty(p.id)) indice[p.id] = p;
         }
 
         // Escribe primero a un temporal: si se corta la luz, el historico anterior sigue entero.
         static void EscribirSeguro(string ruta, string texto, bool conCopia)
         {
             string tmp = ruta + ".tmp";
-            File.WriteAllText(tmp, texto, new UTF8Encoding(false));
+            byte[] bytes = new UTF8Encoding(false).GetBytes(texto);
+            using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                fs.Write(bytes, 0, bytes.Length);
+                fs.Flush(true);   // hasta el disco: si no, un apagon podria dejar vacios el archivo y su copia
+            }
             if (!File.Exists(ruta)) { File.Move(tmp, ruta); return; }
-            // El antivirus o la copia de seguridad pueden tenerlo cogido un instante.
+            // El antivirus o el navegador pueden tenerlo cogido un instante.
             for (int intento = 1; ; intento++)
             {
                 try { File.Replace(tmp, ruta, conCopia ? ruta + ".bak" : null); return; }
-                catch (IOException) { if (intento >= 5) throw; Thread.Sleep(400 * intento); }
+                catch (IOException) { if (intento >= 6) throw; Thread.Sleep(250 * intento); }
             }
         }
 
-        void Guardar()
+        void Guardar() { Guardar(true); }
+
+        void Guardar(bool publicar)
         {
-            EscribirSeguro(RutaBase, json.Serialize(bd), true);
-            Publicar();
+            bool hacerCopia = !copiaHecha;
+            EscribirSeguro(RutaBase, json.Serialize(bd), hacerCopia);
+            if (hacerCopia) copiaHecha = true;
+            if (publicar) Publicar();
         }
 
         public void Registrar(string texto)
@@ -188,6 +283,7 @@ namespace Ofertones
 
         public int Pasada()
         {
+            copiaHecha = false;   // nueva pasada: el primer guardado rota historico.json.bak
             long ahora = Ahora();
             var porTienda = tareas.GroupBy(t => t.tienda).ToList();
             var hilos = porTienda.Select(g => Task.Factory.StartNew(
@@ -195,9 +291,32 @@ namespace Ofertones
             Task.WaitAll(hilos);
 
             bd.tiendas = hilos.Select(h => h.Result).ToList();
+            // Purgar ofertas efimeras (Chollometro/Amazon) que llevan mas de 90 dias sin aparecer.
+            long caducaEfimero = ahora - 90 * 86400L;
+            if (bd.productos.RemoveAll(p => (p.tienda == "Chollometro" || p.tienda == "Amazon") && p.visto < caducaEfimero) > 0)
+                ReconstruirIndice();
             bd.generado = Ahora();
-            Guardar();
+            Guardar(true);
             return bd.tiendas.Sum(t => t.productos);
+        }
+
+        static int SiguienteSerie(List<Tarea> lista, int actual)
+        {
+            string serie = lista[actual].serie;
+            for (int k = 1; k < lista.Count; k++)
+            {
+                int idx = (actual + k) % lista.Count;
+                if (lista[idx].serie != serie && lista[idx].pagina == 1) return idx;
+            }
+            return 0;
+        }
+
+        // Cuanto pide esperar la tienda, si lo dice en segundos y es poco. Si no, -1: no se insiste.
+        public static int EsperaPedida(string retryAfter)
+        {
+            int seg;
+            if (retryAfter == null || !int.TryParse(retryAfter.Trim(), out seg) || seg < 0 || seg > 30) return -1;
+            return Math.Max(3, seg) * 1000;
         }
 
         EstadoTienda PasadaTienda(string tienda, List<Tarea> lista, long ahora)
@@ -207,7 +326,7 @@ namespace Ofertones
             if (previo != null) est.ultima = previo.ultima;
             int espera, desde = previo == null ? 0 : previo.siguiente % lista.Count;
             if (!pausas.TryGetValue(tienda, out espera)) espera = pausaMs;
-            var vistos = new HashSet<string>();
+            var ordenVisto = new Dictionary<string, int>();
             string acabada = null;   // listado del que ya se ha leido la ultima pagina
             bool pausa = false;
 
@@ -217,47 +336,79 @@ namespace Ofertones
                 if (lista[i].serie == acabada) continue;
                 if (pausa) Thread.Sleep(espera);
                 pausa = true;
-                try
+                bool reintentado = false;
+                while (true)
                 {
-                    string final;
-                    string cuerpo = Descargar(lista[i].url, 25, out final);
-                    var hallados = Leer(lista[i], cuerpo);   // null = se lee bien, pero ahora no hay nada del tema
-                    if (hallados != null && hallados.Count == 0 && lista[i].pagina == 1) throw new Exception("la pagina no trae productos reconocibles");
-                    int nuevos = 0;
-                    if (hallados != null)
-                        lock (candado)
-                            foreach (var p in hallados)
+                    try
+                    {
+                        string final;
+                        string cuerpo = Descargar(lista[i].url, 25, out final);
+                        var hallados = Leer(lista[i], cuerpo);   // null = se lee bien, pero ahora no hay nada del tema
+                        if (hallados != null && hallados.Count == 0 && lista[i].pagina == 1) throw new Exception("la pagina no trae productos reconocibles");
+                        int nuevos = 0;
+                        if (hallados != null)
+                            lock (candado)
+                                foreach (var p in hallados)
+                                {
+                                    int ordPrev;
+                                    bool yaEstaba = ordenVisto.TryGetValue(p.id, out ordPrev);
+                                    if (yaEstaba && lista[i].prioridad >= ordPrev) continue;   // manda el primer listado en que sale
+                                    ordenVisto[p.id] = lista[i].prioridad;
+                                    if (!yaEstaba) nuevos++;
+                                    p.orden = lista[i].prioridad;
+                                    Anotar(p, ahora, lista);
+                                }
+                        if (nuevos == 0 && lista[i].pagina > 1) acabada = lista[i].serie;
+                        est.paginasOk++;
+                        break;
+                    }
+                    catch (Exception e)
+                    {
+                        var we = e as WebException;
+                        int codigo = 0;
+                        int pedida = -1;
+                        using (var hr = we == null ? null : we.Response as HttpWebResponse)
+                        {
+                            if (hr != null)
                             {
-                                if (!vistos.Add(p.id)) continue;   // manda el primer listado en que sale
-                                nuevos++;
-                                p.orden = i;
-                                Anotar(p, ahora);
+                                codigo = (int)hr.StatusCode;
+                                pedida = EsperaPedida(hr.Headers["Retry-After"]);
                             }
-                    if (nuevos == 0 && lista[i].pagina > 1) acabada = lista[i].serie;
-                    est.paginasOk++;
-                }
-                catch (Exception e)
-                {
-                    var we = e as WebException;
-                    var hr = we == null ? null : we.Response as HttpWebResponse;
-                    // Un 404 mas alla de la primera pagina solo dice que el listado se ha acabado.
-                    if (hr != null && hr.StatusCode == HttpStatusCode.NotFound && lista[i].pagina > 1) { acabada = lista[i].serie; continue; }
-                    est.paginasMal++;
-                    est.error = e.Message;
-                    Registrar("AVISO " + tienda + ": " + lista[i].url + " -> " + e.Message);
-                    // Si la tienda pide parar, se para: la proxima pasada sigue por aqui.
-                    if (hr != null && ((int)hr.StatusCode == 429 || (int)hr.StatusCode == 403)) { est.siguiente = i; break; }
+                        }
+                        // Un 404 mas alla de la primera pagina solo dice que el listado se ha acabado.
+                        if (codigo == 404 && lista[i].pagina > 1) { acabada = lista[i].serie; break; }
+                        // Un unico reintento, y solo si la propia tienda dice que se vuelva enseguida.
+                        if (codigo == 429 && pedida > 0 && !reintentado)
+                        {
+                            reintentado = true;
+                            Thread.Sleep(pedida);
+                            continue;
+                        }
+                        est.paginasMal++;
+                        est.error = e.Message;
+                        Registrar("AVISO " + tienda + ": " + lista[i].url + " -> " + e.Message);
+                        // Si la tienda pide parar, se para: si ya avanzo alguna pagina sigue por aqui,
+                        // pero si fallo en la primera peticion salta a la siguiente serie para no atascarse.
+                        if (codigo == 429 || codigo == 403)
+                        {
+                            est.siguiente = (est.paginasOk == 0 || lista[i].pagina > 1) ? SiguienteSerie(lista, i) : i;
+                            lock (candado) cortadas.Add(tienda);
+                            k = lista.Count;   // salir del bucle exterior
+                        }
+                        break;
+                    }
                 }
             }
-            est.productos = vistos.Count;
+            est.productos = ordenVisto.Count;
             if (est.paginasOk > 0) est.ultima = Ahora();
-            Registrar(tienda + ": " + vistos.Count + " productos, " + est.paginasOk + " paginas bien, " + est.paginasMal + " mal");
+            Registrar(tienda + ": " + ordenVisto.Count + " productos, " + est.paginasOk + " paginas bien, " + est.paginasMal + " mal");
             return est;
         }
 
-        void Anotar(Producto n, long ahora)
+        void Anotar(Producto n, long ahora, List<Tarea> lista)
         {
             Producto p;
+            long vistoAntes = 0;
             if (!indice.TryGetValue(n.id, out p))
             {
                 p = n;
@@ -267,17 +418,30 @@ namespace Ofertones
             }
             else
             {
+                vistoAntes = p.visto;
                 p.nombre = n.nombre; p.url = n.url; p.precio = n.precio;
                 p.refe = n.refe; p.tipoRef = n.tipoRef; p.agotado = n.agotado; p.cupon = n.cupon;
                 if (n.cat != null && (p.cat == null || n.orden <= p.orden)) { p.cat = n.cat; p.orden = n.orden; }
-                if (n.cant > 0) { p.cant = n.cant; p.um = n.um; }
+                else if (fitness && lista != null && p.orden < lista.Count)
+                {
+                    // Hoy solo sale en un listado menos preciso (ofertas, novedades): conserva su seccion, con las reglas de ahora.
+                    var r = new Producto { nombre = n.nombre, tienda = n.tienda, precio = n.precio, pista = n.pista };
+                    Afinar(r, lista[p.orden].categoria);
+                    if (r.cat != null) p.cat = r.cat;
+                }
+                if (p.cat == "Accesorios" || p.cat == "Packs") { p.cant = 0; p.um = null; p.skus = null; }
+                else if (p.tcant > 0 && p.cant > 0) { }   // el de la ficha es el del envase entero: manda sobre el del nombre
+                else if (n.cant > 0) { p.cant = n.cant; p.um = n.um; }
+                // El nombre trae un tamano, pero no vale (una caja sin decir de cuantas): el guardado era de una lectura peor.
+                // Si no trae ninguno se conserva, porque salio del precio por kilo de la tienda.
+                else if (n.sinMedir) { p.cant = 0; p.um = null; }
                 if (!string.IsNullOrEmpty(n.img)) p.img = n.img;
                 if (n.tval > 0) { p.val = n.val; p.nval = n.nval; p.fval = n.fval; p.dval = n.dval; p.tval = n.tval; }
             }
             p.visto = ahora;
             var ult = p.h.LastOrDefault();
-            // Un punto cuando cambia el precio y, si no cambia, uno al dia.
-            if (ult == null || Math.Abs(ult.p - p.precio) > 0.004 || ahora - ult.t >= 86400)
+            // Solo guarda puntos cuando cambia el precio (o tras una ausencia > 7 dias): evita inflar historico.json y ofertas.js.
+            if (ult == null || Math.Abs(ult.p - p.precio) > 0.004 || (vistoAntes > 0 && ahora - vistoAntes >= 7 * 86400L))
                 p.h.Add(new Punto { t = ahora, p = p.precio });
         }
 
@@ -486,23 +650,30 @@ namespace Ofertones
             { "Otros",          @"\b(c[aá]mara ip|c[aá]mara (de )?vigilancia|power ?bank|cargador|usb-?c|gan|enchufe inteligente|alexa|echo dot|drone|dron|dashcam|gopro|robot aspirador|bluetooth|wifi)\b" }
         };
 
-        static string Clasificar(string nombre)
+        public static string Clasificar(string nombre)
         {
             for (int i = 0; i < Reglas.GetLength(0); i++)
                 if (Regex.IsMatch(nombre, Reglas[i, 1], RegexOptions.IgnoreCase)) return Reglas[i, 0];
             return null;
         }
 
-        static string Limpiar(string s)
+        public static string Limpiar(string s)
         {
-            return Regex.Replace(WebUtility.HtmlDecode(WebUtility.HtmlDecode(s)), @"\s+", " ").Trim();
+            return Regex.Replace(WebUtility.HtmlDecode(WebUtility.HtmlDecode(s ?? "")), @"\s+", " ").Trim();
         }
 
-        // "1.264,00" -> 1264
-        static double Euros(string s)
+        // "1.264,00", "1 264,00" o "1,264.00" -> 1264
+        public static double Euros(string s)
         {
-            s = s.Trim().TrimEnd('.', ',');
-            s = s.Contains(",") ? s.Replace(".", "").Replace(',', '.') : (Regex.IsMatch(s, @"\.\d{3}$") ? s.Replace(".", "") : s);
+            if (string.IsNullOrEmpty(s)) return 0;
+            s = Regex.Replace(s, @"[\s\u00a0]+", "").TrimEnd('.', ',');
+            int uc = s.LastIndexOf(','), up = s.LastIndexOf('.');
+            if (uc >= 0 && up >= 0)
+                s = uc > up ? s.Replace(".", "").Replace(',', '.') : s.Replace(",", "");
+            else if (uc >= 0)
+                s = s.Replace(',', '.');
+            else if (Regex.IsMatch(s, @"^[1-9]\d{0,2}(\.\d{3})+$"))
+                s = s.Replace(".", "");
             double v;
             return double.TryParse(s, NumberStyles.Number, Inv, out v) ? v : 0;
         }
@@ -516,12 +687,13 @@ namespace Ofertones
         {
             if (fitness) { Fichas(maximo); return; }
             long ahora = Ahora(), limite = ahora - horasVisible * 3600L, caduca = ahora - 7 * 86400L;
-            if (ahora - bd.listadosNota > 3 * 86400L) ValorarListados();
+            if (ahora - bd.listadosNota > 3 * 86400L && !cortadas.Contains("Alternate")) ValorarListados();
+            if (cortadas.Contains("Steam")) return;
             List<Producto> cola;
             lock (candado)
                 cola = bd.productos.Where(p => p.tienda == "Steam" && p.visto >= limite && p.tval < caduca && !p.id.StartsWith("steam-sub"))
                     .OrderBy(p => p.tval).Take(maximo).ToList();
-            if (ValorarJuegos(cola) > 0) Guardar();
+            if (ValorarJuegos(cola) > 0) Guardar(true);
         }
 
         void ValorarListados()
@@ -554,12 +726,14 @@ namespace Ofertones
                 {
                     Registrar("AVISO valoraciones: " + url + " -> " + e.Message);
                     var we = e as WebException;
-                    var hr = we == null ? null : we.Response as HttpWebResponse;
-                    if (hr != null && ((int)hr.StatusCode == 429 || (int)hr.StatusCode == 403)) break;
+                    int codigo = 0;
+                    using (var hr = we == null ? null : we.Response as HttpWebResponse)
+                        if (hr != null) codigo = (int)hr.StatusCode;
+                    if (codigo == 429 || codigo == 403) break;
                 }
             }
             if (leidos == listadosNota.Count) bd.listadosNota = Ahora();
-            if (vistos > 0) Guardar();
+            if (vistos > 0) Guardar(true);
             Registrar("Valoraciones en listados de Alternate: " + vistos + " productos, " + con + " con opiniones");
         }
 
@@ -580,40 +754,68 @@ namespace Ofertones
                 catch (Exception e)
                 {
                     var we = e as WebException;
-                    var hr = we == null ? null : we.Response as HttpWebResponse;
-                    if (hr != null && hr.StatusCode == HttpStatusCode.NotFound) { p.tval = Ahora(); continue; }
+                    int codigo = 0;
+                    using (var hr = we == null ? null : we.Response as HttpWebResponse)
+                        if (hr != null) codigo = (int)hr.StatusCode;
+                    if (codigo == 404) { p.tval = Ahora(); continue; }
                     Registrar("AVISO valoracion " + p.id + ": " + e.Message);
-                    if (++fallos >= 3 || (hr != null && ((int)hr.StatusCode == 429 || (int)hr.StatusCode == 403))) break;
+                    if (++fallos >= 3 || codigo == 429 || codigo == 403) break;
                 }
             }
             if (cola.Count > 0) Registrar("Valoraciones Steam: " + hechos + " fichas miradas, " + con + " con opiniones");
             return hechos;
         }
 
-        void ValorarSteam(Producto p)
+        // El total de resenas en espanol que ensena la ficha. False si Steam no da puntuacion (tiene muy pocas o pide la edad).
+        public static bool LeerNotaSteam(Producto p, string html)
         {
-            string final, num = p.id.Substring("steam-app".Length);
-            string s = Descargar("https://store.steampowered.com/app/" + num + "/?l=spanish", 25, out final);
-            foreach (Match m in Regex.Matches(s, "data-tooltip-html=\"El (\\d+)\\s*% de las ([\\d.,]+)\\s+reseñas([^\"]*)\""))
+            foreach (Match m in Regex.Matches(html, "data-tooltip-html=\"El (\\d+)\\s*% de las ([\\d.,]+)\\s+reseñas([^\"]*)\""))
             {
                 if (m.Groups[3].Value.Contains("ltimos")) continue;   // solo el total, no el ultimo mes
                 p.val = int.Parse(m.Groups[1].Value) / 20.0;
                 p.nval = int.Parse(Regex.Replace(m.Groups[2].Value, "[.,]", ""));
                 p.dval = m.Groups[1].Value + " % positivas";
                 p.fval = "Steam";
-                return;
+                return true;
             }
+            return false;
+        }
+
+        // La direccion appreviews de Steam reenvia a la portada (25/12/2026), asi que se lee la ficha.
+        void ValorarSteam(Producto p)
+        {
+            string final, num = p.id.Substring("steam-app".Length);
+            string s = Descargar("https://store.steampowered.com/app/" + num + "/?l=spanish", 25, out final);
+            if (LeerNotaSteam(p, s) || p.nval > 0) return;   // si hoy no se ve, se queda la que ya tenia
             // Los juegos para adultos piden la edad antes de ensenar la ficha: para ellos, la nota de Metacritic.
             Thread.Sleep(pausaMs);
             s = Descargar("https://store.steampowered.com/api/appdetails?appids=" + num + "&filters=metacritic", 25, out final);
             var mc = Regex.Match(s, "\"score\":(\\d+)");
-            p.val = mc.Success ? int.Parse(mc.Groups[1].Value) / 20.0 : 0;
+            if (!mc.Success) return;
+            p.val = int.Parse(mc.Groups[1].Value) / 20.0;
             p.nval = 0;
-            p.dval = mc.Success ? mc.Groups[1].Value + "/100" : null;
-            p.fval = mc.Success ? "Metacritic" : null;
+            p.dval = mc.Groups[1].Value + "/100";
+            p.fval = "Metacritic";
         }
 
         // ---------------------------------------------------------------- pasado: Wayback Machine
+
+        bool DebeParar(DateTime fin)
+        {
+            return DateTime.UtcNow >= fin || (!string.IsNullOrEmpty(ArchivoParar) && File.Exists(ArchivoParar));
+        }
+
+        bool DormirHasta(int ms, DateTime fin)
+        {
+            var hasta = DateTime.UtcNow.AddMilliseconds(ms);
+            while (DateTime.UtcNow < hasta)
+            {
+                if (DebeParar(fin)) return false;
+                int paso = (int)Math.Min(500, Math.Max(1, (hasta - DateTime.UtcNow).TotalMilliseconds));
+                Thread.Sleep(paso);
+            }
+            return !DebeParar(fin);
+        }
 
         static bool TienePasado(Producto p)
         {
@@ -637,21 +839,27 @@ namespace Ofertones
         }
 
         // Archive.org corta si se le pide deprisa: como mucho dos a la vez, y si se queja se espera.
-        string DescargarArchivo(string url, out string final)
+        string DescargarArchivo(string url, DateTime fin, out string final)
         {
             for (int intento = 0; ; intento++)
             {
+                if (!DormirHasta(600, fin)) throw new OperationCanceledException();
+                int timeout = (int)Math.Max(8, Math.Min(40, (fin - DateTime.UtcNow).TotalSeconds));
+                if (timeout <= 8 && DateTime.UtcNow.AddSeconds(8) >= fin) throw new OperationCanceledException();
                 try
                 {
-                    Thread.Sleep(600);
-                    return Descargar(url, 40, out final);
+                    return Descargar(url, timeout, out final);
                 }
                 catch (WebException e)
                 {
-                    var r = e.Response as HttpWebResponse;
-                    if (r != null && (r.StatusCode == HttpStatusCode.NotFound || r.StatusCode == HttpStatusCode.Forbidden)) throw;
+                    int codigo = 0;
+                    using (var r = e.Response as HttpWebResponse)
+                        if (r != null) codigo = (int)r.StatusCode;
+                    if (codigo == 404 || codigo == 403) throw;
                     if (intento >= 2) throw;
-                    Thread.Sleep(20000 * (intento + 1));
+                    int esperaMs = 20000 * (intento + 1);
+                    if (DateTime.UtcNow.AddMilliseconds(esperaMs + 10000) >= fin) throw new OperationCanceledException();
+                    if (!DormirHasta(esperaMs, fin)) throw new OperationCanceledException();
                 }
             }
         }
@@ -665,35 +873,78 @@ namespace Ofertones
                 .Where(p => !p.archivado && p.visto >= limite && TienePasado(p))
                 .GroupBy(p => p.tienda + p.cat)
                 .SelectMany(g => g.Select((p, i) => new { p, i }))
-                .OrderBy(x => x.i).Select(x => x.p).ToList();
-            if (cola.Count == 0) return;
+                .OrderBy(x => x.p.intentos).ThenBy(x => x.i).Select(x => x.p).ToList();
+            if (cola.Count == 0 || DebeParar(fin)) return;
             Registrar("Historico: " + cola.Count + " productos en cola, " + minutos.ToString("0", Inv) + " min de margen");
+
+            int descartados = 0;
             if (fitness)
             {
-                DescartarSinCopia(cola, fin);
-                Guardar();
-                cola.RemoveAll(p => p.archivado);
+                descartados = DescartarSinCopia(cola, fin);
+                if (descartados > 0)
+                {
+                    GuardarSeguroSinInterrumpir(true);
+                    cola.RemoveAll(p => p.archivado);
+                }
             }
 
-            int hechos = 0, puntos = 0, fallos = 0;
-            foreach (var p in cola)
+            int hechos = 0, puntos = 0, fallos = 0, pendientes = 0;
+            bool huboPuntos = false;
+            var ultimoGuardado = DateTime.UtcNow;
+            try
             {
-                if (DateTime.UtcNow >= fin || fallos >= 4) break;
-                try
+                foreach (var p in cola)
                 {
-                    puntos += PasadoDe(p);
-                    p.archivado = true;
-                    fallos = 0;
-                    hechos++;
-                    Guardar();
-                }
-                catch (Exception e)
-                {
-                    fallos++;
-                    Registrar("AVISO historico " + p.id + ": " + e.GetBaseException().Message);
+                    if (DebeParar(fin) || fallos >= 4) break;
+                    try
+                    {
+                        int n = PasadoDe(p, fin);
+                        puntos += n;
+                        p.archivado = true;
+                        fallos = 0;
+                        hechos++;
+                        pendientes++;
+                        if (n > 0) huboPuntos = true;
+                    }
+                    catch (OperationCanceledException) { break; }
+                    catch (AggregateException ae)
+                    {
+                        if (ae.Flatten().InnerExceptions.All(ex => ex is OperationCanceledException)) break;
+                        fallos++;
+                        pendientes++;
+                        if (++p.intentos >= 3) p.archivado = true;   // no va a haber manera: que no ocupe la cola para siempre
+                        Registrar("AVISO historico " + p.id + ": " + ae.GetBaseException().Message);
+                        continue;
+                    }
+                    catch (Exception e)
+                    {
+                        fallos++;
+                        pendientes++;
+                        if (++p.intentos >= 3) p.archivado = true;   // no va a haber manera: que no ocupe la cola para siempre
+                        Registrar("AVISO historico " + p.id + ": " + e.GetBaseException().Message);
+                        continue;
+                    }
+
+                    if (pendientes >= 20 || (DateTime.UtcNow - ultimoGuardado).TotalMinutes >= 2)
+                    {
+                        GuardarSeguroSinInterrumpir(huboPuntos);
+                        pendientes = 0;
+                        huboPuntos = false;
+                        ultimoGuardado = DateTime.UtcNow;
+                    }
                 }
             }
+            finally
+            {
+                if (pendientes > 0 || huboPuntos) GuardarSeguroSinInterrumpir(true);
+            }
             Registrar("Historico: " + hechos + " productos revisados, " + puntos + " precios antiguos recuperados");
+        }
+
+        void GuardarSeguroSinInterrumpir(bool publicar)
+        {
+            try { Guardar(publicar); }
+            catch (Exception e) { Registrar("AVISO guardado: " + e.GetBaseException().Message); }
         }
 
         static string Clave(string url)
@@ -711,8 +962,7 @@ namespace Ofertones
             {
                 long pedida;
                 if (bd.copiasDe.TryGetValue(g.Key, out pedida) && Ahora() - pedida < 7 * 86400L) continue;
-                if (DateTime.UtcNow.AddMinutes(1.5) >= fin) break;
-                bd.copiasDe[g.Key] = Ahora();
+                if (DebeParar(fin) || DateTime.UtcNow.AddMinutes(1.5) >= fin) break;
                 var urls = g.Select(p => p.url).ToList();
                 string comun = urls[0];
                 foreach (string u in urls) while (!u.StartsWith(comun, StringComparison.Ordinal)) comun = comun.Substring(0, comun.Length - 1);
@@ -720,42 +970,64 @@ namespace Ofertones
                 if (comun.Length < 12) continue;
                 try
                 {
-                    Thread.Sleep(1500);
-                    string final, s = Descargar("https://web.archive.org/cdx/search/cdx?matchType=prefix&collapse=urlkey&filter=statuscode:200&fl=original&limit=" + tope + "&from="
-                        + DateTime.UtcNow.AddYears(-2).ToString("yyyyMMdd") + "&url=" + Uri.EscapeDataString(comun), 75, out final);
+                    if (!DormirHasta(4000, fin)) break;
+                    string urlCdx = "https://web.archive.org/cdx/search/cdx?matchType=prefix&collapse=urlkey&filter=statuscode:200&fl=original&limit=" + tope + "&from="
+                        + DateTime.UtcNow.AddYears(-2).ToString("yyyyMMdd") + "&url=" + Uri.EscapeDataString(comun);
+                    string final, s = null;
+                    for (int intento = 0; intento < 2; intento++)
+                    {
+                        try { s = Descargar(urlCdx, 75, out final); break; }
+                        catch (WebException we)
+                        {
+                            int codigo = 0;
+                            using (var hr = we.Response as HttpWebResponse)
+                                if (hr != null) codigo = (int)hr.StatusCode;
+                            if (intento == 0 && (codigo == 503 || codigo == 429) && DormirHasta(15000, fin)) continue;
+                            throw;
+                        }
+                    }
+                    if (s == null) continue;
                     var filas = s.Split('\n').Select(x => x.Trim()).Where(x => x.StartsWith("http")).ToList();
-                    if (filas.Count == 0 || filas.Count >= tope || s.Contains("<html")) continue;   // incompleto: se pregunta una a una
+                    if (filas.Count == 0 || filas.Count >= tope || s.Contains("<html")) continue;   // incompleto: no se marca en copiasDe
+                    bd.copiasDe[g.Key] = Ahora();
                     var con = new HashSet<string>(filas.Select(Clave));
                     int antes = sin;
                     foreach (var p in g) if (!con.Contains(Clave(p.url))) { p.archivado = true; sin++; }
                     Registrar("Historico: " + g.Key + ", " + (g.Count() - sin + antes) + " de " + g.Count() + " productos tienen copias antiguas");
                 }
-                catch (Exception e) { Registrar("Historico: sin lista de copias de " + g.Key + " (" + e.GetBaseException().Message + "); se mira ficha a ficha"); }
+                catch (Exception e) { Registrar("Historico: sin lista de copias de " + g.Key + " (" + e.GetBaseException().Message + "); se reintentara en la proxima pasada"); }
             }
             return sin;
         }
 
-        int PasadoDe(Producto p)
+        int PasadoDe(Producto p, DateTime fin)
         {
+            if (DebeParar(fin)) throw new OperationCanceledException();
             string final, ficha = new Uri(p.url).GetLeftPart(UriPartial.Query);
             string desde = DateTime.UtcNow.AddYears(-2).ToString("yyyyMMdd");
             string cdx = DescargarArchivo("https://web.archive.org/cdx/search/cdx?filter=statuscode:200&fl=timestamp&collapse=timestamp:7&limit=200&from="
-                + desde + "&url=" + Uri.EscapeDataString(ficha), out final);
+                + desde + "&url=" + Uri.EscapeDataString(ficha), fin, out final);
             var marcas = cdx.Split('\n').Select(x => x.Trim()).Where(x => Regex.IsMatch(x, @"^\d{14}$")).ToList();
 
             const int max = 6;   // repartidas entre la primera y la ultima copia
             if (marcas.Count > max)
                 marcas = Enumerable.Range(0, max).Select(i => marcas[(int)Math.Round(i * (marcas.Count - 1) / (double)(max - 1))]).Distinct().ToList();
 
+            int caidas = 0;
             var nuevos = new List<Punto>();
             Parallel.ForEach(marcas, new ParallelOptions { MaxDegreeOfParallelism = 2 }, ts =>
             {
+                if (DebeParar(fin)) throw new OperationCanceledException();
                 string cuerpo, final2;
-                try { cuerpo = DescargarArchivo("https://web.archive.org/web/" + ts + "id_/" + ficha, out final2); }
+                try { cuerpo = DescargarArchivo("https://web.archive.org/web/" + ts + "id_/" + ficha, fin, out final2); }
                 catch (WebException e)
                 {
-                    if (e.Response is HttpWebResponse) return;   // esa copia esta rota; las demas pueden valer
-                    throw;
+                    int codigo = 0;
+                    using (var hr = e.Response as HttpWebResponse)
+                        if (hr != null) codigo = (int)hr.StatusCode;
+                    if (codigo == 0 || codigo == 429) throw;
+                    if (codigo >= 500) Interlocked.Increment(ref caidas);
+                    return;   // esa copia esta rota; las demas pueden valer
                 }
                 double v = PrecioDeFicha(p, cuerpo);
                 if (v <= 0) return;
@@ -768,8 +1040,67 @@ namespace Ofertones
                 var f = DateTime.ParseExact(real.Success ? real.Groups[1].Value : ts, "yyyyMMddHHmmss", Inv, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal);
                 lock (nuevos) nuevos.Add(new Punto { t = new DateTimeOffset(f).ToUnixTimeSeconds(), p = v });
             });
+            // Si no ha servido ninguna porque archive.org fallaba, el producto sigue pendiente.
+            if (nuevos.Count == 0 && caidas > 0) throw new Exception("archive.org no ha servido ninguna de sus copias");
             p.w = nuevos.GroupBy(x => x.t).Select(g => g.First()).OrderBy(x => x.t).ToList();
             return p.w.Count;
+        }
+
+        // ---------------------------------------------------------------- avisos de productos vigilados
+
+        // Lee datos\vigilados.json (exportado desde la web o editado a mano: { "id": precioObjetivo })
+        // y devuelve los avisos nuevos para mostrar notificaciones nativas en Windows.
+        public List<string> ComprobarAvisos()
+        {
+            var avisos = new List<string>();
+            string ruta = Path.Combine(dirDatos, "vigilados.json");
+            if (!File.Exists(ruta)) return avisos;
+            Dictionary<string, object> vig;
+            try { vig = json.DeserializeObject(File.ReadAllText(ruta, Encoding.UTF8)) as Dictionary<string, object>; }
+            catch (Exception e) { Registrar("AVISO vigilados.json: " + e.Message); return avisos; }
+            if (vig == null) return avisos;
+
+            long limite = bd.generado - horasVisible * 3600L;
+            bool cambio = false;
+            foreach (string id in bd.notificados.Keys.Where(k => !vig.ContainsKey(k)).ToList()) { bd.notificados.Remove(id); cambio = true; }
+            foreach (var kv in vig)
+            {
+                Producto p;
+                if (!indice.TryGetValue(kv.Key, out p) || p.visto < limite || p.agotado) continue;
+                double objetivo = 0;
+                try { objetivo = Convert.ToDouble(kv.Value, Inv); } catch (Exception) { continue; }
+
+                double actual = p.cupon > 0 && p.cupon < p.precio ? p.cupon : p.precio;
+                bool cumple = false;
+                string motivo = null;
+                if (objetivo > 0)
+                {
+                    if (actual <= objetivo + 0.004)
+                    {
+                        cumple = true;
+                        motivo = "baja a " + actual.ToString("0.00", Inv) + " EUR (objetivo " + objetivo.ToString("0.00", Inv) + " EUR)";
+                    }
+                }
+                else
+                {
+                    // Objetivo 0 = avisar en minimo historico con al menos 2 precios registrados.
+                    var todos = p.w.Concat(p.h).Select(x => x.p).ToList();
+                    if (todos.Count >= 2 && actual <= todos.Min() + 0.004 && todos.Max() > todos.Min() * 1.02)
+                    {
+                        cumple = true;
+                        motivo = "en minimo historico: " + actual.ToString("0.00", Inv) + " EUR";
+                    }
+                }
+                // Al dejar de cumplirse se olvida el aviso: si vuelve a bajar, se avisa otra vez.
+                if (!cumple) { if (bd.notificados.Remove(p.id)) cambio = true; continue; }
+                double ya;
+                if (bd.notificados.TryGetValue(p.id, out ya) && actual >= ya - 0.004) continue;
+                bd.notificados[p.id] = actual;
+                cambio = true;
+                avisos.Add(p.tienda + " | " + p.nombre + " — " + motivo);
+            }
+            if (cambio) GuardarSeguroSinInterrumpir(false);
+            return avisos;
         }
 
         // ---------------------------------------------------------------- salida para la web
@@ -777,12 +1108,15 @@ namespace Ofertones
         void Publicar()
         {
             long limite = bd.generado - horasVisible * 3600L;
+            long publicado = Ahora();
             Func<List<Punto>, object> plano = l => l.Select(x => new object[] { x.t, Math.Round(x.p, 2) }).ToArray();
             var visibles = bd.productos.Where(p => p.visto >= limite && !(p.tienda == "Steam" && Adultos.IsMatch(p.nombre))).ToList();
             // Un precio por kilo disparatado casi siempre es un tamano mal puesto por la tienda (el peso de una barrita
             // con el precio de la caja): mejor no ensenarlo.
             var raros = new HashSet<Producto>();
-            foreach (var g in visibles.Where(p => p.cant > 0).GroupBy(p => p.cat + p.um).Where(g => g.Count() >= 8))
+            foreach (var p in visibles)
+                if (p.cant > 0 && (p.cat == "Accesorios" || p.cat == "Packs")) raros.Add(p);
+            foreach (var g in visibles.Where(p => p.cant > 0 && !raros.Contains(p)).GroupBy(p => p.cat + p.um).Where(g => g.Count() >= 8))
             {
                 var o = g.Select(p => p.precio / p.cant).OrderBy(x => x).ToList();
                 double normal = o[o.Count / 2];
@@ -790,7 +1124,7 @@ namespace Ofertones
             }
             var salida = new Dictionary<string, object> {
                 { "generado", bd.generado },
-                { "publicado", Ahora() },
+                { "publicado", publicado },
                 { "cadaMinutos", minutosEntrePasadas },
                 { "tiendas", bd.tiendas },
                 { "porRevisar", visibles.Count(p => !p.archivado && TienePasado(p)) },
@@ -801,6 +1135,7 @@ namespace Ofertones
                 }).ToList() }
             };
             EscribirSeguro(Path.Combine(dirDatos, "ofertas.js"), "window.recibirOfertas(" + json.Serialize(salida) + ");", false);
+            EscribirSeguro(Path.Combine(dirDatos, "estado.js"), "window.recibirEstado(" + publicado + "," + bd.generado + ");", false);
         }
     }
 }

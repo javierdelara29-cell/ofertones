@@ -1,5 +1,9 @@
 # Precios e historico: los genera cada PC y cambian cada hora
 datos/
 
+# Ensamblado compilado en cache
+motor/*.dll
+motor/*.dll.tmp
+
 # Ajustes locales de herramientas
 .claude/
